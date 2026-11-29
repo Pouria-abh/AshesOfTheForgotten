@@ -1,0 +1,16 @@
+{
+    "name": "M1.EditModeTests",
+    "rootNamespace": "Game.Tests.EditMode",
+    "references": [
+        "Game.Runtime",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false
+}

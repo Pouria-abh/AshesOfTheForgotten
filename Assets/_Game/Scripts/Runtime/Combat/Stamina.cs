@@ -13,7 +13,19 @@ namespace Game.Combat
         [SerializeField] private float regenPerSecond = 22f;
         [SerializeField] private float regenDelaySeconds = 0.6f;
 
-        public float Current { get; private set; }
+        private float _current = -1f;
+
+        /// <summary>Current stamina; lazily initialized so EditMode tests work without Awake.</summary>
+        public float Current
+        {
+            get
+            {
+                if (_current < 0f) _current = maxStamina;
+                return _current;
+            }
+            private set => _current = value;
+        }
+
         public float Max => maxStamina;
         public float Normalized => maxStamina > 0f ? Current / maxStamina : 0f;
 

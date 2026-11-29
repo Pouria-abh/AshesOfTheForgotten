@@ -4,5 +4,14 @@
 EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_Scenes: []
+  m_Scenes:
+  - enabled: 1
+    path: Assets/_Game/Scenes/GameplayLab.unity
+    guid: 4a989a72b73493b4f828c1fe2fdd74b3
+  - enabled: 1
+    path: Assets/_Game/Scenes/VerticalSlice.unity
+    guid: 3445c8089f65d6340be2a9a76021b8ad
+  - enabled: 0
+    path: Assets/_Game/Scenes/ArtLab.unity
+    guid: 1101213c5896a8c41b3cc4ea0e945877
   m_configObjects: {}

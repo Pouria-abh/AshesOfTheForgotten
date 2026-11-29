@@ -12,7 +12,19 @@ namespace Game.Combat
         [SerializeField] private float maxHealth = 100f;
         [SerializeField] private bool destroyOnDeath = false;
 
-        public float Current { get; private set; }
+        private float _current = -1f;
+
+        /// <summary>Current health; lazily initialized so EditMode tests and headless setups work without Awake.</summary>
+        public float Current
+        {
+            get
+            {
+                if (_current < 0f) _current = maxHealth;
+                return _current;
+            }
+            private set => _current = value;
+        }
+
         public float Max => maxHealth;
         public float Normalized => maxHealth > 0f ? Current / maxHealth : 0f;
         public bool IsDead { get; private set; }

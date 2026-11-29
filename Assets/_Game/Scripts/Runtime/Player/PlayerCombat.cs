@@ -13,7 +13,12 @@ namespace Game.Player
     {
         [SerializeField] private float lightAttackStaminaCost = 20f;
         [SerializeField] private float attackLockSeconds = 0.85f;
+        [Header("Hit window timing (fraction of attackLockSeconds)")]
+        [SerializeField, Range(0f, 1f)] private float hitWindowOpenAt = 0.25f;
+        [SerializeField, Range(0f, 1f)] private float hitWindowCloseAt = 0.75f;
         [SerializeField] private MeleeWeapon weapon;
+
+        private System.Collections.IEnumerator _hitWindowRoutine;
 
         public bool IsAttacking { get; private set; }
 
@@ -34,14 +39,14 @@ namespace Game.Player
 
         private void OnEnable()
         {
-            if (GameInput.Current != null)
-                GameInput.Current.LightAttackPressed += OnLightAttackPressed;
+            var input = GameInput.Current != null ? GameInput.Current : GetComponent<GameInput>();
+            if (input != null) input.LightAttackPressed += OnLightAttackPressed;
         }
 
         private void OnDisable()
         {
-            if (GameInput.Current != null)
-                GameInput.Current.LightAttackPressed -= OnLightAttackPressed;
+            var input = GameInput.Current != null ? GameInput.Current : GetComponent<GameInput>();
+            if (input != null) input.LightAttackPressed -= OnLightAttackPressed;
         }
 
         private void OnLightAttackPressed()
@@ -65,6 +70,22 @@ namespace Game.Player
             }
 
             if (_animator != null) _animator.SetTrigger(AttackHash);
+
+            // Timed hit window — decoupled from animation events so it works with any clip.
+            if (weapon != null && _hitWindowRoutine != null) StopCoroutine(_hitWindowRoutine);
+            if (weapon != null)
+            {
+                _hitWindowRoutine = HitWindowRoutine();
+                StartCoroutine(_hitWindowRoutine);
+            }
+        }
+
+        private System.Collections.IEnumerator HitWindowRoutine()
+        {
+            yield return new WaitForSeconds(attackLockSeconds * hitWindowOpenAt);
+            weapon.OpenHitWindow();
+            yield return new WaitForSeconds(attackLockSeconds * (hitWindowCloseAt - hitWindowOpenAt));
+            weapon.CloseHitWindow();
         }
 
         private void Update()

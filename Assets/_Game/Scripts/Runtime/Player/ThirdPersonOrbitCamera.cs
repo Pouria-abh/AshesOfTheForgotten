@@ -91,7 +91,7 @@ namespace Game.Player
                 desired = Mathf.Clamp(hit.distance - collisionRadius * 0.5f, minDistance, distance);
             }
             _currentDistance = Mathf.MoveTowards(_currentDistance, desired, distanceSmoothing * Time.deltaTime * 4f);
-            _currentDistance = Mathf.Clamp(_currentDistance, minDistance, distance);
+            _currentDistance = Mathf.Clamp(_currentDistance, minDistance, Mathf.Min(distance, maxDistance));
 
             transform.position = pivot + back * _currentDistance;
         }

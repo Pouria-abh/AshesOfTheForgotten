@@ -28,7 +28,6 @@ namespace Game.Player
         [SerializeField] private float dodgeSpeed = 9.5f;
         [SerializeField] private float dodgeDuration = 0.45f;
         [SerializeField] private float dodgeStaminaCost = 25f;
-        [SerializeField] private float dodgeTurnDeg = 0f;
 
         [Header("Stamina costs")]
         [SerializeField] private float sprintDrainPerSecond = 14f;
@@ -61,10 +60,10 @@ namespace Game.Player
 
         private void OnEnable()
         {
-            if (GameInput.Current != null)
+            _input = GameInput.Current != null ? GameInput.Current : GetComponent<GameInput>();
+            if (_input != null)
             {
-                GameInput.Current.DodgePressed += OnDodgePressed;
-                _input = GameInput.Current;
+                _input.DodgePressed += OnDodgePressed;
             }
         }
 

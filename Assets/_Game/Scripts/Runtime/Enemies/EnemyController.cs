@@ -187,7 +187,7 @@ namespace Game.Enemies
 
         private static PlayerController FindPlayer()
         {
-            return FindFirstObjectByType<PlayerController>();
+            return FindAnyObjectByType<PlayerController>();
         }
 
         private void OnDrawGizmosSelected()
