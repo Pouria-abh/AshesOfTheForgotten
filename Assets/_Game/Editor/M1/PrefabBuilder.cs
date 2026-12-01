@@ -129,7 +129,7 @@ namespace Game.EditorTools
                 .Select(t => t.name).Distinct().ToList();
             Debug.Log("[Prefabs] Hand/arm bone candidates: [" + string.Join(", ", handish.Take(20)) + "]");
 
-            Transform hand = FindBone(knight.transform, "RightHand", "Hand_R", "Hand.R", "RHand", "RightWrist", "LowerArm.R", "LowerArm_R")
+            Transform hand = FindBone(knight.transform, "Fist.R", "Fist_R", "RightHand", "Hand_R", "Hand.R", "RHand", "RightWrist", "LowerArm.R", "LowerArm_R")
                              ?? knight.GetComponentsInChildren<Transform>(true)
                                  .FirstOrDefault(t => t.name.ToLower().Contains("hand")
                                                       && (t.name.ToLower().EndsWith("r") || t.name.ToLower().EndsWith("r1")
@@ -240,6 +240,11 @@ namespace Game.EditorTools
                 SetPrivate(melee, "hitCenter", hitCenter.transform);
                 SetPrivate(melee, "damage", 34f);
                 SetPrivate(melee, "hitRadius", 1.0f);
+                SetPrivate(root.GetComponent<Game.Player.PlayerCombat>(), "weapon", melee);
+                Game.Player.WeaponPresentation.FitLegacySword(root.transform, sword.transform, 0.88f, new Vector3(-90f, 0f, 0f), Vector3.zero);
+                swingSrc.playOnAwake = false;
+                impactSrc.playOnAwake = false;
+                trail.emitting = false;
             }
 
             PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabDir}/Player/PlayerKnight.prefab");

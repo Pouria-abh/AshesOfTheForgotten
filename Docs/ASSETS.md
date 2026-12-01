@@ -35,3 +35,8 @@ All assets below were downloaded manually by the agent during M1 (2026-11-29) an
 - KayKit pack License.txt (CC0 statement) is preserved at `_Vendors/KayKit_DungeonPack/License.txt`.
 - Quaternius pack CC0 license is stated on the OGA page and in the pack; a copy of SOURCES.md records it.
 - No purchases, no account-gated downloads, no uploads to external services occurred during this run.
+
+## 0.1.2 additions (generated locally on menu execution)
+- Original procedural geometry: pointed masonry arches (two reusable mesh assets), tapered ember mesh, torch particle emitters, impact spark prefab. Generated at `Assets/_Game/VisualPass012/` by `VisualPass012.cs`; no external mesh or audio download. Stone/brick/cobble textures and KayKit rubble reused from existing licensed assets. Original vendor paths and license files unchanged.
+- Wind audio on individual torches disabled, since it is not fire audio; existing ambience and wind beds retained. Existing CC-BY wind attribution remains required.
+- No new high-quality character, sword, animation or fire sound acquired. Existing asset license register not independently reverified.

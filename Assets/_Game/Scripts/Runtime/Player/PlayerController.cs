@@ -33,6 +33,8 @@ namespace Game.Player
         [SerializeField] private float sprintDrainPerSecond = 14f;
 
         public bool IsDodging { get; private set; }
+        public bool DodgeInvulnerable => IsDodging && CombatRules.InDodgeWindow(dodgeDuration - _dodgeTimer, dodgeDuration);
+        public void StopHorizontalMotion() { _horizontalVelocity = Vector3.zero; }
         public bool ControlLocked { get; set; }
 
         private CharacterController _controller;
@@ -40,6 +42,7 @@ namespace Game.Player
         private Health _health;
         private GameInput _input;
         private Animator _animator;
+        private PlayerCombat _combat;
 
         private Vector3 _horizontalVelocity;
         private float _verticalVelocity;
@@ -56,6 +59,7 @@ namespace Game.Player
             _stamina = GetComponent<Stamina>();
             _health = GetComponent<Health>();
             _animator = GetComponentInChildren<Animator>();
+            _combat = GetComponent<PlayerCombat>();
         }
 
         private void OnEnable()
@@ -70,11 +74,12 @@ namespace Game.Player
         private void OnDisable()
         {
             if (_input != null) _input.DodgePressed -= OnDodgePressed;
+            if (IsDodging) { IsDodging = false; ControlLocked = false; }
         }
 
         private void OnDodgePressed()
         {
-            if (ControlLocked || IsDodging || !_controller.isGrounded) return;
+            if (Time.timeScale <= 0f || (_combat != null && _combat.IsGuarding) || (_health != null && _health.IsDead) || ControlLocked || IsDodging || !_controller.isGrounded) return;
             if (!_stamina.TrySpend(dodgeStaminaCost)) return;
 
             Vector3 moveInput = MoveInputWorldSpace();
@@ -119,8 +124,11 @@ namespace Game.Player
 
         private void Update()
         {
+            if (Time.timeScale <= 0f) return;
             if (_health != null && _health.IsDead)
             {
+                _horizontalVelocity = Vector3.zero;
+                IsDodging = false; ControlLocked = false;
                 // Dead: only keep gravity so the body settles.
                 ApplyGravity();
                 _controller.Move(_horizontalVelocity * Time.deltaTime + new Vector3(0f, _verticalVelocity, 0f) * Time.deltaTime);
@@ -129,7 +137,8 @@ namespace Game.Player
             }
 
             Vector3 moveInput = ControlLocked ? Vector3.zero : MoveInputWorldSpace();
-            bool sprinting = !ControlLocked && _input != null && _input.SprintHeld
+            bool guarding = _combat != null && _combat.IsGuarding;
+            bool sprinting = !guarding && !ControlLocked && _input != null && _input.SprintHeld
                              && moveInput.sqrMagnitude > 0.01f;
 
             float targetSpeed = 0f;
@@ -139,6 +148,7 @@ namespace Game.Player
                 _horizontalVelocity = _dodgeDirection * dodgeSpeed;
                 if (_dodgeTimer <= 0f)
                 {
+                    _horizontalVelocity = Vector3.zero;
                     IsDodging = false;
                     ControlLocked = false;
                 }
@@ -148,7 +158,7 @@ namespace Game.Player
                 if (sprinting && !_stamina.TrySpend(sprintDrainPerSecond * Time.deltaTime))
                     sprinting = false;
 
-                targetSpeed = sprinting ? sprintSpeed : walkSpeed;
+                targetSpeed = guarding ? walkSpeed * 0.55f : sprinting ? sprintSpeed : walkSpeed;
                 if (moveInput.sqrMagnitude < 0.01f) targetSpeed = 0f;
                 Vector3 targetVelocity = moveInput.normalized * targetSpeed;
                 _horizontalVelocity = Vector3.MoveTowards(
@@ -163,9 +173,13 @@ namespace Game.Player
             _controller.Move(motion);
 
             // Face movement direction while not locked in an action.
-            if (!ControlLocked && _horizontalVelocity.sqrMagnitude > 0.2f)
+            if (!ControlLocked && (_horizontalVelocity.sqrMagnitude > 0.2f || guarding || ThirdPersonOrbitCamera.LockedTarget != null))
             {
-                Quaternion target = Quaternion.LookRotation(_horizontalVelocity.normalized, Vector3.up);
+                var locked = ThirdPersonOrbitCamera.LockedTarget;
+                var cam = ThirdPersonOrbitCamera.ActiveCamera;
+                Vector3 facing = locked != null ? locked.transform.position - transform.position : guarding && cam != null ? cam.transform.forward : _horizontalVelocity;
+                facing.y = 0;
+                Quaternion target = facing.sqrMagnitude > 0.001f ? Quaternion.LookRotation(facing, Vector3.up) : transform.rotation;
                 transform.rotation = Quaternion.RotateTowards(
                     transform.rotation, target, rotationSpeedDeg * Time.deltaTime);
             }

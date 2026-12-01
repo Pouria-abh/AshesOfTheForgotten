@@ -343,6 +343,8 @@ namespace Game.EditorTools
 
             // HDRI sky — misty dawn (imported as equirectangular cubemap).
             var cube = EnsureHdriAsCubemap("Assets/_Vendors/PolyHaven/hdri/misty_dawn_2k.hdr");
+            var visual = profile.Add<VisualEnvironment>(false);
+            visual.skyType.Override(1);
             var sky = profile.Add<HDRISky>(true);
             if (cube != null) sky.hdriSky.value = cube;
             sky.hdriSky.overrideState = true;
@@ -375,8 +377,26 @@ namespace Game.EditorTools
             exposure.fixedExposure.value = 12.4f;
             exposure.fixedExposure.overrideState = true;
 
-            AssetDatabase.DeleteAsset("Assets/Settings/GameplayVolumeProfile.asset");
-            AssetDatabase.CreateAsset(profile, "Assets/Settings/GameplayVolumeProfile.asset");
+            // Persist components as sub-assets, and retain the existing profile GUID.
+            const string profilePath = "Assets/Settings/GameplayVolumeProfile.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
+            if (existing == null)
+                AssetDatabase.CreateAsset(profile, profilePath);
+            else
+            {
+                // Preserve prior objects rather than invalidating external references.
+                existing.components.Clear();
+                existing.components.AddRange(profile.components);
+                profile.components.Clear();
+                Object.DestroyImmediate(profile);
+                profile = existing;
+            }
+            foreach (var component in profile.components)
+                if (component != null && !AssetDatabase.Contains(component))
+                    AssetDatabase.AddObjectToAsset(component, profile);
+            volume.sharedProfile = profile;
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
         }
 
         private static Cubemap EnsureHdriAsCubemap(string path)

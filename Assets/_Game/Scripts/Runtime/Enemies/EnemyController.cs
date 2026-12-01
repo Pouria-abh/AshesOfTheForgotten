@@ -39,6 +39,7 @@ namespace Game.Enemies
         private Health _health;
         private Transform _player;
         private float _stateTimer;
+        private bool _strikeAttempted;
         private static readonly int MoveSpeedHash = Animator.StringToHash("MoveSpeed");
         private static readonly int TelegraphHash = Animator.StringToHash("Telegraph");
         private static readonly int StrikeHash = Animator.StringToHash("Strike");
@@ -79,7 +80,7 @@ namespace Game.Enemies
         private void OnDied()
         {
             SetState(EnemyState.Defeated, 0f);
-            _agent.isStopped = true;
+            if (_agent.enabled && _agent.isOnNavMesh) _agent.isStopped = true;
             _agent.enabled = false;
             foreach (var col in GetComponentsInChildren<Collider>()) col.enabled = false;
             if (animator != null) animator.SetTrigger(DieHash);
@@ -96,6 +97,7 @@ namespace Game.Enemies
                     if (animator != null) animator.SetTrigger(TelegraphHash);
                     break;
                 case EnemyState.Striking:
+                    _strikeAttempted = false;
                     if (animator != null) animator.SetTrigger(StrikeHash);
                     break;
             }
@@ -103,13 +105,22 @@ namespace Game.Enemies
 
         private void Update()
         {
-            if (State == EnemyState.Defeated) return;
+            if (State == EnemyState.Defeated || Time.timeScale <= 0f || !_agent.enabled || !_agent.isOnNavMesh) return;
 
             if (_player == null)
             {
                 var pc = FindPlayer();
                 if (pc == null) return;
                 _player = pc.transform;
+            }
+
+            var playerHealth = _player.GetComponent<Health>();
+            if (playerHealth == null || playerHealth.IsDead)
+            {
+                _agent.isStopped = true;
+                if (animator != null) animator.SetFloat(MoveSpeedHash, 0f);
+                SetState(EnemyState.Idle, 0f);
+                return;
             }
 
             float playerDist = Vector3.Distance(transform.position, _player.position);
@@ -130,6 +141,7 @@ namespace Game.Enemies
                     if (playerDist <= attackRange)
                     {
                         _agent.isStopped = true;
+                        if (animator != null) animator.SetFloat(MoveSpeedHash, 0f);
                         FacePlayer();
                         SetState(EnemyState.Telegraphing, telegraphSeconds);
                     }
@@ -144,8 +156,9 @@ namespace Game.Enemies
 
                 case EnemyState.Striking:
                     _stateTimer -= Time.deltaTime;
-                    if (_stateTimer <= strikeSeconds - strikeStaminaPauseSeconds)
+                    if (!_strikeAttempted && _stateTimer <= strikeSeconds - Mathf.Clamp(strikeStaminaPauseSeconds, 0f, strikeSeconds))
                     {
+                        _strikeAttempted = true;
                         DoStrike();
                     }
                     if (_stateTimer <= 0f)
@@ -179,9 +192,13 @@ namespace Game.Enemies
             foreach (var col in hits)
             {
                 var health = col.GetComponentInParent<Health>();
-                if (health == null || health == _health) continue;
-                if (col.transform.root == transform.root) continue;
-                health.TakeDamage(damage);
+                if (health == null || health.IsDead || _player == null || health.transform != _player) continue;
+                if (!CombatRules.Faces(transform.forward, _player.position - transform.position, 65f)) continue;
+                if (!CombatRules.ClearPath(transform, _player, transform.position + Vector3.up * 0.8f, _player.position + Vector3.up * 0.8f)) continue;
+                var combat = _player.GetComponent<PlayerCombat>();
+                if (combat != null) combat.ReceiveEnemyStrike(damage, transform);
+                else health.TakeDamage(damage);
+                break;
             }
         }
 

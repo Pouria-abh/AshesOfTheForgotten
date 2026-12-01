@@ -1,3 +1,14 @@
+# 0.1.2 — Code patch prepared, awaiting local validation
+
+- 0.1.1 patch was installed by owner; actual execution of its editor action and generated scene content not independently available. 0.1.2 can create from either existing ArtPass state.
+- Environment extension, visual effects, settings and bug fixes implemented in source. Run `Game > Art Pass > Create 0.1.2 Ruined Sanctuary` after compilation. The new scene and its generated assets are not in the ZIP: Unity creates them on the owner's machine. Do not rerun M1 scene generators or overwrite the old ArtPass.
+- M1 art acceptance remains open: existing low-poly character, enemy and weapons, incomplete run/dodge animation, stylized architecture, and no new licensed fire loop. No claim of realistic final art.
+- No Unity executable available in patch environment. Compilation, EditMode tests, playtest, rendering and Windows build pending. Review via Docs/M1.1.2_REVIEW.md. No GitHub changes made.
+
+# 0.1.1 — Pending local validation
+
+Art pass patch prepared from supplied ZIP. Run Game > Art Pass > Apply 0.1.1 Atmosphere and Materials after import. Generated assets and scene changes require committing after review. GitHub upload of 0.1.0 and Blender availability were reported by owner. No new remote action. M1 visual gate remains open. Historical M1 status below.
+
 # Status
 
 - Version: 0.1.0 — M0 complete; M1 implemented and verified by automated checks; **awaiting owner review (M1 gate)**.

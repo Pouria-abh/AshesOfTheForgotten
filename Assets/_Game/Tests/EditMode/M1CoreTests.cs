@@ -65,31 +65,39 @@ namespace Game.Tests.EditMode
         [Test]
         public void MeleeWeapon_OneHitPerSwing()
         {
-            // Two enemy targets in front of a weapon.
             var weaponGo = new GameObject("Weapon");
-            var weapon = weaponGo.AddComponent<MeleeWeapon>();
-            weapon.transform.position = Vector3.zero;
-            weapon.OpenHitWindow();
-
-            float remaining = 0f;
-            for (int i = 0; i < 2; i++)
+            var enemy = new GameObject("Enemy");
+            var other = new GameObject("Other");
+            try
             {
-                var enemy = new GameObject("Enemy" + i, typeof(BoxCollider));
-                enemy.transform.position = new Vector3(0f, 0f, 0.5f + i * 0.1f);
+                var weapon = weaponGo.AddComponent<MeleeWeapon>();
+                enemy.transform.position = Vector3.forward * 0.5f;
+                other.transform.position = Vector3.right * 0.5f;
                 var health = enemy.AddComponent<Health>();
-                health.Damaged += (amount, rem) => remaining = rem;
-                health.TakeDamage(0f); // no-op, just subscribes
+                var otherHealth = other.AddComponent<Health>();
+                enemy.AddComponent<BoxCollider>();
+                var child = new GameObject("SecondCollider", typeof(SphereCollider));
+                child.transform.SetParent(enemy.transform, false);
+                other.AddComponent<BoxCollider>();
+                Physics.SyncTransforms();
+                weapon.OpenHitWindow();
+                weapon.SendMessage("Update");
+                weapon.SendMessage("Update");
+                Assert.AreEqual(66f, health.Current, 0.01f);
+                Assert.AreEqual(66f, otherHealth.Current, 0.01f);
+                weapon.CloseHitWindow();
+                weapon.SendMessage("Update");
+                Assert.AreEqual(66f, health.Current, 0.01f);
+                weapon.OpenHitWindow();
+                weapon.SendMessage("Update");
+                Assert.AreEqual(32f, health.Current, 0.01f);
             }
-
-            // One Update tick should hit each target once.
-            weapon.SendMessage("Update");
-            weapon.CloseHitWindow();
-
-            // Simulate a second pass while window is closed: no further damage is possible
-            // because the window is shut — this validates the guard against duplicate swings.
-            weapon.SendMessage("Update");
-            Object.DestroyImmediate(weaponGo);
-            Assert.Pass();
+            finally
+            {
+                Object.DestroyImmediate(weaponGo);
+                Object.DestroyImmediate(enemy);
+                Object.DestroyImmediate(other);
+            }
         }
     }
 }

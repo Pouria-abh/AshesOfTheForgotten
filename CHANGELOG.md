@@ -1,3 +1,31 @@
+# 0.1.4 — Atmosphere & character tone pass (pending Unity validation)
+- Added a safe one-click editor action `Game > Art Pass > Apply 0.1.4 Atmosphere + Character Polish`. It only edits the currently open scene, does not rebuild maps, and stores its own HDRP volume profile under `Assets/_Game/VisualPass014/`.
+- Atmosphere pass: colder directional light, denser low fog, ACES tonemapping, lower saturation, stronger contrast, subtle vignette and restrained bloom to move the scene away from the bright prototype look.
+- Character tone pass: new `CharacterVisualTuner` component darkens and desaturates the existing placeholder player, enemy and weapon materials using property blocks, suppresses emissive toy-like highlights and pushes armor / cloth / skin toward a more mature dark-fantasy palette without overwriting vendor assets.
+- Torch lights are warmed and given live flicker if missing. Third-person camera defaults are nudged toward a slightly more cinematic framing.
+- No new external assets, no scene deletion and no direct prefab rebuild. Unity compile, visual result and play mode must be validated locally. See Docs/M1.1.4_REVIEW.md.
+
+# 0.1.3 — Blade Fit & Combat Foundation (pending Unity validation)
+- Correct legacy sword at runtime: use Fist.R, normalize actual mesh length to 0.88 m after skeletal scaling, narrow width/depth, align the grip, suppress emissive and idle trail, recover missing weapon reference. Existing scenes are untouched. Future prefab builder uses same fix.
+- Introduce three configurable combat profiles, timed light chains (up to 3), heavy attack, frontal guard (80% mitigation when stamina allows), timed dodge invulnerability, target lock and HUD. All currently share the existing placeholder model and attack animation unless authored variants are assigned.
+- Directional and obstruction checks on melee, no duplicate damage, improved death and respawn reset. Correct enemy MoveSpeed animator parameter and player 1D locomotion blend. Existing clips remain; no new boss or custom animation assets.
+- Include previous CS9194 C# 9 hotfix for the pause menu. No project settings, scenes, packages, third-party assets or remote changes.
+- Four new EditMode test cases; source/asset references and archive checked offline. Unity compiler, Test Runner, actual pose and gameplay must be verified locally. See Docs/M1.1.3_REVIEW.md.
+
+# 0.1.2 — Ruined Sanctuary / gameplay maintenance (pending Unity validation)
+- Added explicit one-time scene generator `Game > Art Pass > Create 0.1.2 Ruined Sanctuary`. It copies the current ArtPass scene (fallback VerticalSlice), preserves original scenes and creates separate materials/profile/mesh assets. Adds six procedural pointed masonry arches as a backdrop, boundary rubble, torch particles and impact spark prefab; uses existing licensed assets only. Configures lighting, fog and build scene ordering on successful save. No new character, weapon mesh, fire audio or run/dodge clips; M1 art gate stays open.
+- Added pause menu with monitor switching in standalone, resolution, screen mode, master volume, VSync, FPS cap/counter and restart. Saved display by name; identical display names may require re-selection. Unity Editor cannot test monitor moves.
+- Fixed melee dedup per Health instead of Collider; enemy strikes once per windup and only damage the player. Cancel pending attack on death/reset, block input while paused, avoid moving after death. Runtime HUD binding and sprite-backed fill bars repaired.
+- Replaced ineffective MeleeWeapon test (previous test ended Assert.Pass without asserting damage) with actual damage assertions and cleanup.
+- Validation: archive/diff and C# static syntax checks if available; Unity compilation, rendering, actual tests, Windows build and monitor switching must be verified locally. See Docs/M1.1.2_REVIEW.md. No remote changes.
+
+# 0.1.1 — Art pass foundation (pending Unity validation)
+
+- Added explicit Game/Art Pass editor action for isolated HDRP profile, stone material instances and startup scene registration.
+- Fixed missing VolumeProfile sub-asset persistence in M1 builder.
+- Added scroll zoom, reduced legacy camera sensitivity, initialized behind player, and made obstruction retraction immediate.
+- No new third-party assets or gameplay systems. Unity compile, render, build and playtests pending.
+
 # Changelog
 
 All notable changes to this project. Semantic versioning; no bump on no-op.

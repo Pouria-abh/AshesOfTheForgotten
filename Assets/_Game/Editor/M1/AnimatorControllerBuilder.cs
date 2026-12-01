@@ -101,12 +101,13 @@ namespace Game.EditorTools
             var locomotionTree = new BlendTree
             {
                 name = "Locomotion",
-                blendType = BlendTreeType.FreeformDirectional2D,
+                blendType = BlendTreeType.Simple1D,
+                useAutomaticThresholds = false,
                 blendParameter = "MoveSpeed",
             };
             var children = new List<ChildMotion> { new ChildMotion { motion = idle, timeScale = 1f, position = Vector2.zero } };
-            if (walk != null) children.Add(new ChildMotion { motion = walk, timeScale = 1f, position = new Vector2(0.5f, 0f) });
-            if (run != null) children.Add(new ChildMotion { motion = run, timeScale = 1f, position = new Vector2(1f, 0f) });
+            if (walk != null) children.Add(new ChildMotion { motion = walk, timeScale = 1f, threshold = 0.5f, position = new Vector2(0.5f, 0f) });
+            if (run != null) children.Add(new ChildMotion { motion = run, timeScale = 1f, threshold = 1f, position = new Vector2(1f, 0f) });
             locomotionTree.children = children.ToArray();
             AssetDatabase.AddObjectToAsset(locomotionTree, controller);
 
@@ -155,6 +156,7 @@ namespace Game.EditorTools
             var controller = UnityEditor.Animations.AnimatorController.CreateAnimatorControllerAtPath($"{OutDir}/EnemyController.controller");
             var root = controller.layers[0].stateMachine;
 
+            controller.AddParameter("MoveSpeed", AnimatorControllerParameterType.Float);
             controller.AddParameter("Telegraph", AnimatorControllerParameterType.Trigger);
             controller.AddParameter("Strike", AnimatorControllerParameterType.Trigger);
             controller.AddParameter("Die", AnimatorControllerParameterType.Trigger);
