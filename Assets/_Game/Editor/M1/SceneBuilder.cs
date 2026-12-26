@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.AI;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -11,27 +11,45 @@ using UnityEngine.UI;
 namespace Game.EditorTools
 {
     /// <summary>
-    /// Builds the M1 scenes deterministically:
-    ///  - GameplayLab: ruined chapel courtyard encounter (full M1 scene)
-    ///  - ArtLab: asset audition line-up
-    ///  - VerticalSlice: gameplay clone staged for the review gate
-    /// Materials already exist from MaterialLibraryBuilder; prefabs from PrefabBuilder.
+    /// Builds a 240m x 240m Four-Seasons Open World Terrain under a dark-fantasy moonlit sky:
+    /// Spring (SW) | Summer (SE) | Autumn (NW) | Winter (NE)
+    /// meeting at a central Bonfire shrine with seasonal forests.
     /// </summary>
     public static class SceneBuilder
     {
         private const string SceneDir = "Assets/_Game/Scenes";
-        private const string KayKitModels = "Assets/_Vendors/KayKit_DungeonPack/Models";
+        private const string EnvDir = "Assets/_Game/Environment";
+        private const string TexDir = "Assets/_Game/Environment/Textures";
+        private const string SwordFbx = "Assets/_Game/Weapons/Weapon_Longsword.fbx";
+        private const string FallbackSwordFbx = "Assets/_Vendors/KayKit_DungeonPack/Models/sword_rare.fbx";
         private const string MatDir = "Assets/_Game/Materials";
         private const string PrefabDir = "Assets/_Game/Prefabs";
+
+        private static Material _matBrick;
+        private static Material _matSoftFlame;
+        private static Material _matSoftEmber;
+        private static Material _matSoftSmoke;
+
+        private static Material _matBark;
+        private static Material _matSpringLeaf;
+        private static Material _matSummerLeaf;
+        private static Material _matAutumnLeaf;
+        private static Material _matWinterLeaf;
 
         [MenuItem("Game/M1/5. Build Scenes")]
         public static void BuildAll()
         {
             Directory.CreateDirectory(SceneDir);
+            Directory.CreateDirectory(EnvDir);
+            Directory.CreateDirectory(TexDir);
+
+            PrepareMaterials();
             BuildGameplayLab($"{SceneDir}/GameplayLab.unity");
             BuildArtLab($"{SceneDir}/ArtLab.unity");
             BuildGameplayLab($"{SceneDir}/VerticalSlice.unity");
             SetBuildScenes();
+
+            AssetDatabase.SaveAssets();
         }
 
         private static void SetBuildScenes()
@@ -45,346 +63,589 @@ namespace Game.EditorTools
             EditorBuildSettings.scenes = list.ToArray();
         }
 
+        private static void PrepareMaterials()
+        {
+            _matBrick = LoadMat("CastleBrickBroken");
+
+            Directory.CreateDirectory($"{MatDir}/Generated");
+
+            Texture2D softGlowTex = EnsureSoftRadialTexture($"{TexDir}/VFX_SoftGlow_128.png", 128, power: 2.2f);
+            Texture2D softSmokeTex = EnsureSoftRadialTexture($"{TexDir}/VFX_SoftSmoke_128.png", 128, power: 1.5f);
+
+            _matSoftFlame = CreateParticleMaterial("VFX_SoftFlame", softGlowTex, new Color(3.2f, 1.25f, 0.25f, 0.9f), additive: true);
+            _matSoftEmber = CreateParticleMaterial("VFX_SoftEmber", softGlowTex, new Color(4.5f, 1.8f, 0.35f, 1.0f), additive: true);
+            _matSoftSmoke = CreateParticleMaterial("VFX_SoftSmoke", softSmokeTex, new Color(0.14f, 0.13f, 0.15f, 0.30f), additive: false);
+
+            _matBark = CreateLitMat("Tree_Bark", new Color(0.18f, 0.12f, 0.08f), 0.12f);
+            _matSpringLeaf = CreateLitMat("Tree_Spring", new Color(0.24f, 0.50f, 0.18f), 0.22f);
+            _matSummerLeaf = CreateLitMat("Tree_Summer", new Color(0.12f, 0.32f, 0.14f), 0.18f);
+            _matAutumnLeaf = CreateLitMat("Tree_Autumn", new Color(0.68f, 0.28f, 0.07f), 0.20f);
+            _matWinterLeaf = CreateLitMat("Tree_Winter", new Color(0.74f, 0.80f, 0.86f), 0.35f);
+        }
+
+        private static Material CreateLitMat(string name, Color col, float smoothness)
+        {
+            var m = new Material(Shader.Find("HDRP/Lit")) { name = name };
+            m.SetColor("_BaseColor", col);
+            m.SetFloat("_Smoothness", smoothness);
+            m.SetFloat("_Metallic", 0f);
+            string p = $"{MatDir}/Generated/{name}.mat";
+            AssetDatabase.DeleteAsset(p);
+            AssetDatabase.CreateAsset(m, p);
+            return m;
+        }
+
         // ---------------------------------------------------------------- gameplay scene
 
         private static void BuildGameplayLab(string path)
         {
-            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
-                UnityEditor.SceneManagement.NewSceneSetup.EmptyScene,
-                UnityEditor.SceneManagement.NewSceneMode.Single);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // --- Environment
-            var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            floor.name = "Ground";
-            floor.transform.localScale = new Vector3(4f, 1f, 3.4f); // ~40m x 34m plane
-            floor.isStatic = true;
-            var floorMat = LoadMat("MossyCobblestone");
-            if (floorMat != null) floor.GetComponent<MeshRenderer>().sharedMaterial = floorMat;
+            var worldRoot = new GameObject("FourSeasonsRealm");
 
-            var courtyard = new GameObject("RuinedCourtyard");
-            BuildPerimeter(courtyard.transform);
-            BuildProps(courtyard.transform);
-            BuildTorches(courtyard.transform);
+            // 1. Massive 240m x 240m Four-Seasons Terrain
+            Terrain terrain = BuildFourSeasonsTerrain(worldRoot.transform);
+            float GroundY(float x, float z) => terrain.SampleHeight(new Vector3(x, 0f, z)) + terrain.transform.position.y;
 
-            // --- Lighting
-            var sunGo = new GameObject("Sun");
-            var sun = sunGo.AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.color = new Color(0.72f, 0.78f, 0.92f);   // cold blue-grey key
-            sun.intensity = 9500f;   // HDRP directional lights use lux; 2.6 was near-black
-            sun.shadows = LightShadows.Soft;
-            sunGo.transform.rotation = Quaternion.Euler(38f, 210f, 0f);
+            // 2. Central Bonfire Sanctuary + Seasonal Forests
+            BuildBonfireShrine(worldRoot.transform, new Vector3(0f, GroundY(0f, 0f), 0f));
+            BuildSeasonalForests(worldRoot.transform, GroundY);
+            BuildAtmosphereParticles(worldRoot.transform);
+
+            // 3. Dark-Fantasy Moonlit Night (no harsh sunlight, no blown-out whites)
+            var moonLightGo = new GameObject("Moonlight");
+            var moonLight = moonLightGo.AddComponent<Light>();
+            moonLight.type = LightType.Directional;
+            moonLight.color = new Color(0.55f, 0.70f, 0.98f);
+            moonLight.intensity = 2200f;
+            moonLight.shadows = LightShadows.Soft;
+            moonLightGo.transform.rotation = Quaternion.Euler(32f, 205f, 0f);
+
+            // Glowing Full Moon in the night sky
+            var moonDisc = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            moonDisc.name = "FullMoon";
+            moonDisc.transform.SetParent(worldRoot.transform, false);
+            moonDisc.transform.position = new Vector3(-75f, 115f, -150f);
+            moonDisc.transform.localScale = Vector3.one * 22f;
+            Object.DestroyImmediate(moonDisc.GetComponent<Collider>());
+            var moonMat = new Material(Shader.Find("HDRP/Unlit")) { name = "FullMoonMat" };
+            moonMat.SetColor("_UnlitColor", new Color(2.2f, 2.5f, 3.2f, 1f));
+            string moonMatPath = $"{MatDir}/Generated/FullMoonMat.mat";
+            AssetDatabase.DeleteAsset(moonMatPath);
+            AssetDatabase.CreateAsset(moonMat, moonMatPath);
+            moonDisc.GetComponent<MeshRenderer>().sharedMaterial = moonMat;
 
             SetupGlobalVolumeAndSky();
 
-            // --- Game systems root
+            // 4. Game systems
             var systems = new GameObject("GameSystems");
-            var input = systems.AddComponent<Game.Player.GameInput>();
+            systems.AddComponent<Game.Player.GameInput>();
             var restart = systems.AddComponent<Game.World.RestartManager>();
 
-            // --- Player
+            // 5. Player spawned south of the central Bonfire
             var playerPrefab = LoadPrefab($"{PrefabDir}/Player/PlayerKnight.prefab");
             if (playerPrefab != null)
             {
+                float py = GroundY(0f, 16f);
                 var player = (GameObject)PrefabUtility.InstantiatePrefab(playerPrefab);
-                player.transform.position = new Vector3(0f, 0.05f, 6f);
+                player.transform.position = new Vector3(0f, py + 0.08f, 16f);
                 player.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
                 player.name = "Player";
 
-                // Spawn point for restart
                 var spawn = new GameObject("PlayerSpawn");
                 spawn.transform.position = player.transform.position;
                 SetPrivateObj(restart, "player", player);
                 SetPrivateObj(restart, "spawnPoint", spawn.transform);
             }
 
-            // --- Camera
+            // 6. Camera
             var camGo = new GameObject("MainCamera");
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
+            cam.fieldOfView = 55f;
+            cam.farClipPlane = 450f;
             camGo.AddComponent<AudioListener>();
             var orbit = camGo.AddComponent<Game.Player.ThirdPersonOrbitCamera>();
             var playerT = GameObject.Find("Player");
             if (playerT != null) orbit.SetFollowTarget(playerT.transform);
             SetPrivate(orbit, "collisionMask", LayerMask.GetMask("Default"));
-            SetPrivate(orbit, "distance", 4.4f);
-            camGo.transform.position = new Vector3(0f, 2f, 10f);
+            SetPrivate(orbit, "distance", 4.6f);
+            camGo.transform.position = new Vector3(0f, GroundY(0f, 20f) + 2.4f, 20.5f);
 
-            // --- Enemies
+            // 7. Enemies patrolling each of the 4 seasonal biomes
             var enemyPrefab = LoadPrefab($"{PrefabDir}/Enemies/EnemyGoblin.prefab");
             if (enemyPrefab != null)
             {
-                foreach (var pos in new[]
+                var spawns = new[]
                 {
-                    new Vector3(-5.5f, 0.05f, -3.5f),
-                    new Vector3(5.8f, 0.05f, -6.5f),
-                })
+                    ("SpringRaider", -18f, 18f, 45f),
+                    ("SummerRaider",  18f, 18f, -45f),
+                    ("AutumnWarden", -20f, -20f, 135f),
+                    ("WinterWarden",  20f, -20f, -135f),
+                    ("CrossroadsGuard", 0f, -14f, 0f),
+                };
+
+                foreach (var (enemyName, ex, ez, rotY) in spawns)
                 {
                     var enemy = (GameObject)PrefabUtility.InstantiatePrefab(enemyPrefab);
-                    enemy.transform.position = pos;
-                    enemy.name = "CursedGuardian_" + pos.x.ToString("F1");
+                    enemy.transform.position = new Vector3(ex, GroundY(ex, ez) + 0.05f, ez);
+                    enemy.transform.rotation = Quaternion.Euler(0f, rotY, 0f);
+                    enemy.name = enemyName;
                 }
             }
 
-            // --- HUD
             BuildHUD();
 
-            // --- Ambient audio (2D loops)
             var ambGo = new GameObject("AmbienceAudio");
             var amb = ambGo.AddComponent<AudioSource>();
-            amb.spatialBlend = 0f;
-            amb.loop = true;
-            amb.volume = 0.5f;
+            amb.spatialBlend = 0f; amb.loop = true; amb.volume = 0.45f;
             var dungeonAmb = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/ambience/dungeon_ambient.ogg");
             if (dungeonAmb != null) amb.clip = dungeonAmb;
 
             var windGo = new GameObject("WindAudio");
             var wind = windGo.AddComponent<AudioSource>();
-            wind.spatialBlend = 0f;
-            wind.loop = true;
-            wind.volume = 0.35f;
+            wind.spatialBlend = 0f; wind.loop = true; wind.volume = 0.4f;
             var windClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/ambience/wind_0.ogg");
             if (windClip != null) wind.clip = windClip;
 
-            // --- Save + bake navmesh
-            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
-            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, path);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, path);
 
-            MarkGroundAndWallsStatic();
+#pragma warning disable 618
             NavMeshBuilder.BuildNavMesh();
-            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
-            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, path);
+#pragma warning restore 618
 
-            Debug.Log($"[Scenes] Built {path}");
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene, path);
+
+            Debug.Log($"[Scenes] Built Moonlit Four-Seasons Realm at {path}");
         }
 
-        // ---------------------------------------------------------------- courtyard construction
+        // ---------------------------------------------------------------- 4-seasons terrain generator
 
-        private static void BuildPerimeter(Transform parent)
+        private static Terrain BuildFourSeasonsTerrain(Transform parent)
         {
-            var wallGo = InstantiateKayKit("wall");
-            if (wallGo == null) return;
+            const int heightRes = 257;
+            const int alphaRes = 256;
+            const float sizeXZ = 240f;
+            const float maxHeight = 26f;
 
-            // Measure wall bounds (world) to tile the perimeter.
-            var renderers = wallGo.GetComponentsInChildren<Renderer>(true);
-            Bounds b = renderers[0].bounds;
-            foreach (var r in renderers.Skip(1)) b.Encapsulate(r.bounds);
-            float wallLen = Mathf.Max(1f, b.size.x);
-            float wallHeight = b.size.y;
-            float wallThickness = Mathf.Max(0.5f, b.size.z);
-            Object.DestroyImmediate(wallGo);
+            string dataPath = $"{EnvDir}/FourSeasonsTerrainData.asset";
+            AssetDatabase.DeleteAsset(dataPath);
 
-            // Courtyard: 24m x 16m rectangle centered at origin.
-            float halfX = 12f, halfZ = 8f;
-            int nX = Mathf.Max(1, Mathf.RoundToInt((halfX * 2f) / wallLen));
-            int nZ = Mathf.Max(1, Mathf.RoundToInt((halfZ * 2f) / wallLen));
-            float stepX = (halfX * 2f) / nX;
-            float stepZ = (halfZ * 2f) / nZ;
+            var data = new TerrainData
+            {
+                heightmapResolution = heightRes,
+                alphamapResolution = alphaRes,
+                size = new Vector3(sizeXZ, maxHeight, sizeXZ)
+            };
 
-            void Place(string piece, Vector3 pos, float rotY, Transform t)
-            {
-                var go = InstantiateKayKit(piece);
-                if (go == null) return;
-                ApplyStone(go);
-                go.transform.SetParent(t, false);
-                go.transform.position = pos;
-                go.transform.rotation = Quaternion.Euler(0f, rotY, 0f);
-                go.isStatic = true;
-                // Box collider covering the wall footprint.
-                var col = go.AddComponent<BoxCollider>();
-                col.size = new Vector3(stepX, wallHeight, wallThickness);
-                col.center = new Vector3(0f, wallHeight * 0.5f, 0f);
-            }
+            AssetDatabase.CreateAsset(data, dataPath);
 
-            int placed = 0;
-            for (int i = 0; i < nX; i++)
-            {
-                bool hasGate = i == nX / 2; // leave one gate gap on the south side
-                float x = -halfX + stepX * (i + 0.5f);
-                if (!hasGate) Place("wall_broken", new Vector3(x, 0f, -halfZ), 0f, parent);
-                placed++;
-            }
-            for (int i = 0; i < nX; i++)
-            {
-                float x = -halfX + stepX * (i + 0.5f);
-                Place("wall", new Vector3(x, 0f, halfZ), 180f, parent);
-            }
-            for (int i = 0; i < nZ; i++)
-            {
-                float z = -halfZ + stepZ * (i + 0.5f);
-                Place("wall", new Vector3(-halfX, 0f, z), 90f, parent);
-                Place("wall_end_broken", new Vector3(halfX, 0f, z), 270f, parent);
-            }
+            // Exactly 4 layers (single RGBA splatmap = 100% reliable in HDRP)
+            var layerSpring = CreateProceduralTerrainLayer("Layer_SpringGrass", new Color(0.24f, 0.48f, 0.16f), new Color(0.36f, 0.62f, 0.22f), 11, 8f);
+            var layerSummer = CreateProceduralTerrainLayer("Layer_SummerForest", new Color(0.12f, 0.32f, 0.11f), new Color(0.20f, 0.42f, 0.15f), 22, 8f);
+            var layerAutumn = CreateProceduralTerrainLayer("Layer_AutumnFloor", new Color(0.54f, 0.26f, 0.07f), new Color(0.76f, 0.42f, 0.12f), 33, 8f);
+            var layerWinter = CreateProceduralTerrainLayer("Layer_WinterSnow", new Color(0.78f, 0.84f, 0.90f), new Color(0.94f, 0.97f, 1.00f), 44, 10f);
 
-            // Broken corner pillars for silhouette variety.
-            foreach (var (pos, rot) in new[]
+            data.terrainLayers = new[] { layerSpring, layerSummer, layerAutumn, layerWinter };
+
+            float[,] heights = new float[heightRes, heightRes];
+            for (int z = 0; z < heightRes; z++)
             {
-                (new Vector3(-halfX, 0f, -halfZ), 0f), (new Vector3(halfX, 0f, -halfZ), 90f),
-                (new Vector3(-halfX, 0f, halfZ), 270f), (new Vector3(halfX, 0f, halfZ), 180f),
-            })
-            {
-                var pillar = InstantiateKayKit("pillar_broken");
-                if (pillar != null)
+                for (int x = 0; x < heightRes; x++)
                 {
-                    ApplyStone(pillar);
-                    pillar.transform.SetParent(parent, false);
-                    pillar.transform.position = pos;
-                    pillar.transform.rotation = Quaternion.Euler(0f, rot, 0f);
-                    pillar.isStatic = true;
-                    var col = pillar.AddComponent<BoxCollider>();
-                    var rs = pillar.GetComponentsInChildren<Renderer>();
-                    Bounds pb = rs[0].bounds;
-                    foreach (var r in rs.Skip(1)) pb.Encapsulate(r.bounds);
-                    col.size = new Vector3(Mathf.Max(0.8f, pb.size.x), pb.size.y, Mathf.Max(0.8f, pb.size.z));
-                    col.center = new Vector3(0f, pb.size.y * 0.5f, 0f);
+                    float wx = ((float)x / (heightRes - 1) - 0.5f) * sizeXZ;
+                    float wz = ((float)z / (heightRes - 1) - 0.5f) * sizeXZ;
+
+                    float dist = Mathf.Sqrt(wx * wx + wz * wz);
+                    float centerFlat = Mathf.SmoothStep(0f, 1f, (dist - 16f) / 36f);
+                    float edgeRim = Mathf.SmoothStep(0f, 1f, (dist - 82f) / 34f);
+
+                    float n1 = Mathf.PerlinNoise((wx + 200f) * 0.022f, (wz + 200f) * 0.022f);
+                    float n2 = Mathf.PerlinNoise((wx + 500f) * 0.055f, (wz + 500f) * 0.055f);
+                    float hills = (n1 * 0.72f + n2 * 0.28f) * (0.28f * centerFlat + 0.55f * edgeRim);
+                    float winterPeak = (wx > 20f && wz < -20f) ? n1 * 0.22f * centerFlat : 0f;
+
+                    heights[z, x] = Mathf.Clamp01(0.04f + hills + winterPeak);
                 }
             }
+            data.SetHeights(0, 0, heights);
 
-            // Stone gate doorframes on the south gate gap.
-            var gate = InstantiateKayKit("wall_gate");
-            if (gate != null)
+            float[,,] alphas = new float[alphaRes, alphaRes, 4];
+            for (int z = 0; z < alphaRes; z++)
             {
-                gate.transform.SetParent(parent, false);
-                gate.transform.position = new Vector3(0f, 0f, -halfZ);
-                gate.transform.rotation = Quaternion.Euler(0f, 0f, 0f);
-                gate.isStatic = true;
-                var col = gate.AddComponent<BoxCollider>();
-                col.size = new Vector3(stepX * 0.35f, wallHeight, wallThickness);
-                col.center = new Vector3(-stepX * 0.33f, wallHeight * 0.5f, 0f);
+                for (int x = 0; x < alphaRes; x++)
+                {
+                    float wx = ((float)x / (alphaRes - 1) - 0.5f) * sizeXZ;
+                    float wz = ((float)z / (alphaRes - 1) - 0.5f) * sizeXZ;
+
+                    float blendNoise = (Mathf.PerlinNoise(wx * 0.05f + 77f, wz * 0.05f + 77f) - 0.5f) * 18f;
+                    float east = Mathf.SmoothStep(-14f, 14f, wx + blendNoise);
+                    float north = Mathf.SmoothStep(-14f, 14f, -wz + blendNoise);
+
+                    alphas[z, x, 0] = (1f - east) * (1f - north); // Spring SW
+                    alphas[z, x, 1] = east * (1f - north);        // Summer SE
+                    alphas[z, x, 2] = (1f - east) * north;        // Autumn NW
+                    alphas[z, x, 3] = east * north;               // Winter NE
+                }
             }
+            data.SetAlphamaps(0, 0, alphas);
+            EditorUtility.SetDirty(data);
+            AssetDatabase.SaveAssets();
+
+            var terrainGo = Terrain.CreateTerrainGameObject(data);
+            terrainGo.name = "FourSeasonsTerrain";
+            terrainGo.transform.SetParent(parent, false);
+            terrainGo.transform.position = new Vector3(-sizeXZ * 0.5f, 0f, -sizeXZ * 0.5f);
+            terrainGo.isStatic = true;
+
+            var terrain = terrainGo.GetComponent<Terrain>();
+            var hdrpTerrainShader = Shader.Find("HDRP/TerrainLit");
+            if (hdrpTerrainShader != null)
+            {
+                var tMat = new Material(hdrpTerrainShader) { name = "FourSeasonsTerrainMat" };
+                string matPath = $"{MatDir}/Generated/FourSeasonsTerrainMat.mat";
+                AssetDatabase.DeleteAsset(matPath);
+                AssetDatabase.CreateAsset(tMat, matPath);
+                terrain.materialTemplate = tMat;
+            }
+
+            return terrain;
         }
 
-        private static void BuildProps(Transform parent)
+        private static TerrainLayer CreateProceduralTerrainLayer(string name, Color darkCol, Color lightCol, int seed, float tileSize)
         {
-            void PlaceProp(string piece, Vector3 pos, float rot, Vector3 scale, Transform t)
+            string texPath = $"{TexDir}/{name}.png";
+            const int res = 256;
+            var tex = new Texture2D(res, res, TextureFormat.RGB24, true);
+            Color[] pixels = new Color[res * res];
+            for (int y = 0; y < res; y++)
             {
-                var go = InstantiateKayKit(piece);
-                if (go == null) return;
-                if (piece.StartsWith("pillar") || piece.StartsWith("stairs") || piece.StartsWith("tileBrick") || piece.StartsWith("floorDecoration"))
-                    ApplyStone(go, piece.StartsWith("tileBrick") || piece.StartsWith("floorDecoration"));
-                go.transform.SetParent(t, false);
-                go.transform.position = pos;
-                go.transform.rotation = Quaternion.Euler(0f, rot, 0f);
-                go.transform.localScale = scale;
-                go.isStatic = true;
+                for (int x = 0; x < res; x++)
+                {
+                    float n1 = Mathf.PerlinNoise((x + seed * 37) * 0.08f, (y + seed * 53) * 0.08f);
+                    float n2 = Mathf.PerlinNoise((x + seed * 91) * 0.25f, (y + seed * 19) * 0.25f);
+                    float t = Mathf.Clamp01(n1 * 0.65f + n2 * 0.35f);
+                    pixels[y * res + x] = Color.Lerp(darkCol, lightCol, t);
+                }
             }
+            tex.SetPixels(pixels);
+            tex.Apply();
+            File.WriteAllBytes(texPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(texPath, ImportAssetOptions.ForceUpdate);
 
-            // Interior pillars along the nave.
-            for (int i = 0; i < 2; i++)
+            string layerPath = $"{EnvDir}/{name}.terrainlayer";
+            AssetDatabase.DeleteAsset(layerPath);
+            var layer = new TerrainLayer
             {
-                float x = i == 0 ? -5f : 5f;
-                PlaceProp("pillar", new Vector3(x, 0f, 1.5f), 0f, Vector3.one, parent);
-                PlaceProp("pillar_broken", new Vector3(x, 0f, -2.5f), 20f * i, Vector3.one, parent);
-            }
-
-            // Debris and dressing.
-            PlaceProp("floorDecoration_shatteredBricks", new Vector3(2.5f, 0.02f, 2f), 15f, Vector3.one, parent);
-            PlaceProp("floorDecoration_shatteredBricks", new Vector3(-3.2f, 0.02f, -4f), 74f, Vector3.one, parent);
-            PlaceProp("tileBrickB_largeCrackedA", new Vector3(0f, 0.012f, -5.5f), 0f, Vector3.one, parent);
-            PlaceProp("barrel", new Vector3(-9.5f, 0.1f, 3.2f), 35f, Vector3.one, parent);
-            PlaceProp("barrel", new Vector3(-9.1f, 0.1f, 2.6f), 120f, Vector3.one, parent);
-            PlaceProp("crateDark", new Vector3(9.4f, 0.1f, 3.0f), 55f, Vector3.one, parent);
-            PlaceProp("potA", new Vector3(7.8f, 0.05f, -5.9f), 0f, Vector3.one, parent);
-            PlaceProp("potB", new Vector3(-7.9f, 0.05f, -5.5f), 40f, Vector3.one, parent);
-            PlaceProp("bookcaseFilled_broken", new Vector3(10.5f, 0.05f, -2.2f), 270f, Vector3.one, parent);
-            PlaceProp("weaponRack", new Vector3(-10.4f, 0.05f, -1.8f), 90f, Vector3.one, parent);
-            PlaceProp("banner", new Vector3(-2.6f, 0f, 7.2f), 180f, Vector3.one, parent);
-            PlaceProp("chest_rare", new Vector3(3.1f, 0.05f, -6.8f), 200f, Vector3.one, parent);
-            PlaceProp("stairs", new Vector3(0f, 0f, 7.0f), 0f, Vector3.one, parent);
-
-            // Colliders on solid props (approximate boxes).
-            foreach (Transform child in parent)
-            {
-                var rs = child.GetComponentsInChildren<Renderer>();
-                if (rs == null || rs.Length == 0) continue;
-                Bounds b = rs[0].bounds;
-                foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
-                if (b.size.y < 0.35f || child.name.StartsWith("floorDecoration") || child.name.StartsWith("tileBrick")) continue;
-
-                var col = child.gameObject.AddComponent<BoxCollider>();
-                col.size = new Vector3(b.size.x / child.lossyScale.x, b.size.y / child.lossyScale.y, b.size.z / child.lossyScale.z);
-                Vector3 worldCenter = b.center;
-                col.center = child.transform.InverseTransformPoint(worldCenter);
-            }
+                tileSize = new Vector2(tileSize, tileSize),
+                diffuseTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath),
+                smoothness = 0.15f,
+                metallic = 0f
+            };
+            AssetDatabase.CreateAsset(layer, layerPath);
+            return layer;
         }
 
-        private static void BuildTorches(Transform parent)
+        // ---------------------------------------------------------------- seasonal trees & forests
+
+        private static void BuildSeasonalForests(Transform parent, System.Func<float, float, float> groundY)
         {
-            var torchPrefab = LoadPrefab($"{PrefabDir}/Environment/Torch.prefab");
-            if (torchPrefab == null)
+            var forestRoot = new GameObject("SeasonalForests");
+            forestRoot.transform.SetParent(parent, false);
+
+            var rng = new System.Random(2026);
+            int placed = 0;
+
+            for (int attempt = 0; attempt < 280 && placed < 120; attempt++)
             {
-                Debug.LogWarning("[Scenes] Torch prefab missing — skipping torches.");
-                return;
-            }
-            foreach (var (pos, rot) in new[]
-            {
-                (new Vector3(-4.8f, 1.35f, -7.6f), 0f), (new Vector3(4.8f, 1.35f, -7.6f), 0f),
-                (new Vector3(-11.6f, 1.35f, 2.0f), 90f), (new Vector3(11.6f, 1.35f, 2.0f), 270f),
-                (new Vector3(-2.4f, 1.35f, 7.6f), 180f), (new Vector3(2.4f, 1.35f, 7.6f), 180f),
-            })
-            {
-                var torch = (GameObject)PrefabUtility.InstantiatePrefab(torchPrefab);
-                torch.transform.SetParent(parent, false);
-                torch.transform.position = pos;
-                torch.transform.rotation = Quaternion.Euler(0f, rot, 0f);
+                float x = (float)(rng.NextDouble() * 190.0 - 95.0);
+                float z = (float)(rng.NextDouble() * 190.0 - 95.0);
+
+                if (Mathf.Sqrt(x * x + z * z) < 15f) continue;
+                if (Mathf.Abs(x) < 7.5f && Mathf.Abs(z) < 70f) continue;
+                if (Mathf.Abs(z) < 7.5f && Mathf.Abs(x) < 70f) continue;
+
+                float y = groundY(x, z);
+                float scale = (float)(0.85 + rng.NextDouble() * 0.65);
+
+                bool isEast = x >= 0f;
+                bool isNorth = z < 0f;
+                Material leafMat;
+                bool pine;
+
+                if (!isEast && !isNorth) { leafMat = _matSpringLeaf; pine = false; }
+                else if (isEast && !isNorth) { leafMat = _matSummerLeaf; pine = rng.NextDouble() > 0.5; }
+                else if (!isEast && isNorth) { leafMat = _matAutumnLeaf; pine = false; }
+                else { leafMat = _matWinterLeaf; pine = true; }
+
+                BuildTree(forestRoot.transform, new Vector3(x, y, z), scale, leafMat, pine, (float)(rng.NextDouble() * 360.0));
+                placed++;
             }
         }
 
-        // ---------------------------------------------------------------- sky / volume
+        private static void BuildTree(Transform parent, Vector3 pos, float scale, Material foliageMat, bool pine, float rotY)
+        {
+            var tree = new GameObject(pine ? "PineTree" : "BroadleafTree");
+            tree.transform.SetParent(parent, false);
+            tree.transform.position = pos;
+            tree.transform.rotation = Quaternion.Euler(0f, rotY, 0f);
+            tree.transform.localScale = Vector3.one * scale;
+            tree.isStatic = true;
+
+            var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            trunk.name = "Trunk";
+            trunk.transform.SetParent(tree.transform, false);
+            trunk.transform.localPosition = new Vector3(0f, 2.2f, 0f);
+            trunk.transform.localScale = new Vector3(0.42f, 2.2f, 0.42f);
+            trunk.isStatic = true;
+            trunk.GetComponent<MeshRenderer>().sharedMaterial = _matBark;
+
+            if (pine)
+            {
+                for (int t = 0; t < 3; t++)
+                {
+                    var tier = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    tier.name = $"PineTier_{t}";
+                    tier.transform.SetParent(tree.transform, false);
+                    tier.transform.localPosition = new Vector3(0f, 3.4f + t * 1.35f, 0f);
+                    float r = 2.6f - t * 0.65f;
+                    tier.transform.localScale = new Vector3(r, 1.55f, r);
+                    Object.DestroyImmediate(tier.GetComponent<Collider>());
+                    tier.isStatic = true;
+                    tier.GetComponent<MeshRenderer>().sharedMaterial = foliageMat;
+                }
+            }
+            else
+            {
+                Vector3[] offsets =
+                {
+                    new(0f, 4.8f, 0f), new(1.1f, 4.3f, 0.6f), new(-1.1f, 4.4f, -0.5f),
+                    new(0.4f, 4.2f, -1.0f), new(-0.5f, 5.4f, 0.5f)
+                };
+                float[] sizes = { 2.8f, 2.1f, 2.2f, 2.0f, 1.9f };
+                for (int i = 0; i < offsets.Length; i++)
+                {
+                    var leaf = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    leaf.name = $"Canopy_{i}";
+                    leaf.transform.SetParent(tree.transform, false);
+                    leaf.transform.localPosition = offsets[i];
+                    leaf.transform.localScale = Vector3.one * sizes[i];
+                    Object.DestroyImmediate(leaf.GetComponent<Collider>());
+                    leaf.isStatic = true;
+                    leaf.GetComponent<MeshRenderer>().sharedMaterial = foliageMat;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- central bonfire shrine
+
+        private static void BuildBonfireShrine(Transform parent, Vector3 pos)
+        {
+            var bonfire = new GameObject("AshenBonfire");
+            bonfire.transform.SetParent(parent, false);
+            bonfire.transform.position = pos;
+
+            int ringCount = 8;
+            for (int i = 0; i < ringCount; i++)
+            {
+                float angle = i * (360f / ringCount) * Mathf.Deg2Rad;
+                var stone = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                stone.name = $"FireStone_{i}";
+                stone.transform.SetParent(bonfire.transform, false);
+                stone.transform.position = pos + new Vector3(Mathf.Cos(angle) * 1.05f, 0.14f, Mathf.Sin(angle) * 1.05f);
+                stone.transform.rotation = Quaternion.Euler(Random.Range(-10f, 10f), -angle * Mathf.Rad2Deg, Random.Range(-10f, 10f));
+                stone.transform.localScale = new Vector3(0.55f, 0.32f, 0.42f);
+                stone.isStatic = true;
+                if (_matBrick != null) stone.GetComponent<MeshRenderer>().sharedMaterial = _matBrick;
+            }
+
+            string swordPath = File.Exists(SwordFbx) ? SwordFbx : FallbackSwordFbx;
+            if (File.Exists(swordPath))
+            {
+                var swordModel = AssetDatabase.LoadAssetAtPath<GameObject>(swordPath);
+                var sword = (GameObject)PrefabUtility.InstantiatePrefab(swordModel);
+                PrefabBuilder.FixRenderersPublic(sword);
+                sword.name = "BonfireSword";
+                sword.transform.SetParent(bonfire.transform, false);
+                sword.transform.position = pos + new Vector3(0f, 1.05f, 0f);
+                sword.transform.rotation = Quaternion.Euler(168f, 35f, 8f);
+                sword.transform.localScale = Vector3.one * 1.25f;
+            }
+
+            var lightGo = new GameObject("BonfireLight");
+            lightGo.transform.SetParent(bonfire.transform, false);
+            lightGo.transform.position = pos + new Vector3(0f, 1.45f, 0f);
+            var light = lightGo.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.54f, 0.16f);
+            light.intensity = 1500f;
+            light.range = 24f;
+            light.shadows = LightShadows.Soft;
+
+            var flicker = lightGo.AddComponent<Game.World.TorchFlicker>();
+            SetPrivate(flicker, "torchLight", light);
+            SetPrivate(flicker, "baseIntensity", 1500f);
+            SetPrivate(flicker, "flickerAmplitude", 240f);
+            SetPrivate(flicker, "flickerSpeed", 6.5f);
+
+            AddNaturalFireVFX(bonfire.transform, pos + new Vector3(0f, 0.28f, 0f), scale: 1.45f);
+        }
+
+        // ---------------------------------------------------------------- VFX / Sky / HUD
+
+        private static void AddNaturalFireVFX(Transform parent, Vector3 worldPos, float scale)
+        {
+            var flameGo = new GameObject("SoftFlame");
+            flameGo.transform.SetParent(parent, false);
+            flameGo.transform.position = worldPos;
+            var psFlame = flameGo.AddComponent<ParticleSystem>();
+            var mF = psFlame.main;
+            mF.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+            mF.startSpeed = new ParticleSystem.MinMaxCurve(0.55f * scale, 1.25f * scale);
+            mF.startSize = new ParticleSystem.MinMaxCurve(0.45f * scale, 0.85f * scale);
+            mF.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.82f, 0.35f, 0.85f), new Color(1f, 0.32f, 0.05f, 0.75f));
+            mF.simulationSpace = ParticleSystemSimulationSpace.World;
+            mF.maxParticles = 45;
+            var eF = psFlame.emission; eF.rateOverTime = 24f;
+            var sF = psFlame.shape; sF.shapeType = ParticleSystemShapeType.Cone; sF.angle = 12f; sF.radius = 0.20f * scale;
+            flameGo.GetComponent<ParticleSystemRenderer>().sharedMaterial = _matSoftFlame;
+
+            var smokeGo = new GameObject("SoftSmoke");
+            smokeGo.transform.SetParent(parent, false);
+            smokeGo.transform.position = worldPos + Vector3.up * (0.35f * scale);
+            var psSmoke = smokeGo.AddComponent<ParticleSystem>();
+            var mS = psSmoke.main;
+            mS.startLifetime = new ParticleSystem.MinMaxCurve(1.8f, 3.0f);
+            mS.startSpeed = new ParticleSystem.MinMaxCurve(0.4f * scale, 0.8f * scale);
+            mS.startSize = new ParticleSystem.MinMaxCurve(0.6f * scale, 1.3f * scale);
+            mS.startColor = new Color(0.18f, 0.16f, 0.18f, 0.26f);
+            mS.simulationSpace = ParticleSystemSimulationSpace.World;
+            var eS = psSmoke.emission; eS.rateOverTime = 7f;
+            smokeGo.GetComponent<ParticleSystemRenderer>().sharedMaterial = _matSoftSmoke;
+        }
+
+        private static void BuildAtmosphereParticles(Transform parent)
+        {
+            var ashGo = new GameObject("FloatingEmbers");
+            ashGo.transform.SetParent(parent, false);
+            ashGo.transform.position = new Vector3(0f, 5f, 0f);
+            var ps = ashGo.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(6f, 11f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.2f, 0.45f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.06f);
+            main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.65f, 0.25f, 0.55f), new Color(0.95f, 0.92f, 0.88f, 0.35f));
+            main.gravityModifier = -0.01f;
+            main.maxParticles = 160;
+            main.prewarm = true;
+            var em = ps.emission; em.rateOverTime = 18f;
+            var shape = ps.shape; shape.shapeType = ParticleSystemShapeType.Box; shape.scale = new Vector3(110f, 10f, 110f);
+            ashGo.GetComponent<ParticleSystemRenderer>().sharedMaterial = _matSoftEmber;
+        }
+
+        private static Texture2D EnsureSoftRadialTexture(string assetPath, int size, float power)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            Color[] pixels = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half, dy = (y - half) / half;
+                    float a = Mathf.Pow(Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy)), power);
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            tex.SetPixels(pixels); tex.Apply();
+            File.WriteAllBytes(assetPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(assetPath);
+            if (importer != null) { importer.alphaIsTransparency = true; importer.wrapMode = TextureWrapMode.Clamp; importer.sRGBTexture = true; importer.SaveAndReimport(); }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
+        }
+
+        private static Material CreateParticleMaterial(string name, Texture2D tex, Color color, bool additive)
+        {
+            var mat = new Material(Shader.Find("HDRP/Unlit")) { name = name };
+            mat.SetTexture("_UnlitColorMap", tex);
+            mat.SetColor("_UnlitColor", color);
+            mat.SetFloat("_SurfaceType", 1f);
+            mat.SetFloat("_BlendMode", additive ? 1f : 0f);
+            mat.SetFloat("_DstBlend", additive ? 1f : 10f);
+            mat.SetFloat("_SrcBlend", 5f);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.renderQueue = 3000;
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            if (additive) mat.EnableKeyword("_BLENDMODE_ADD"); else mat.EnableKeyword("_BLENDMODE_ALPHA");
+            string path = $"{MatDir}/Generated/{name}.mat";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(mat, path);
+            return mat;
+        }
 
         private static void SetupGlobalVolumeAndSky()
         {
             var volumeGo = new GameObject("GlobalVolume");
             var volume = volumeGo.AddComponent<Volume>();
             volume.isGlobal = true;
-
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
             volume.sharedProfile = profile;
 
-            // HDRI sky — misty dawn (imported as equirectangular cubemap).
-            var cube = EnsureHdriAsCubemap("Assets/_Vendors/PolyHaven/hdri/misty_dawn_2k.hdr");
+            // Pure Dark-Fantasy Midnight Gradient Sky (zero power lines / real-world clutter)
             var visual = profile.Add<VisualEnvironment>(false);
-            visual.skyType.Override(1);
-            var sky = profile.Add<HDRISky>(true);
-            if (cube != null) sky.hdriSky.value = cube;
-            sky.hdriSky.overrideState = true;
-            sky.skyIntensityMode.value = SkyIntensityMode.Multiplier;
-            sky.skyIntensityMode.overrideState = true;
-            sky.multiplier.value = 2.8f;
-            sky.multiplier.overrideState = true;
-            sky.rotation.value = 210f;
-            sky.rotation.overrideState = true;
+            visual.skyType.Override((int)SkyType.Gradient);
 
-            // Cold grey fog with readable gameplay distance.
+            var sky = profile.Add<GradientSky>(true);
+            sky.top.Override(new Color(0.02f, 0.03f, 0.09f));
+            sky.middle.Override(new Color(0.08f, 0.13f, 0.24f));
+            sky.bottom.Override(new Color(0.02f, 0.03f, 0.06f));
+            sky.gradientDiffusion.Override(1.2f);
+            sky.skyIntensityMode.Override(SkyIntensityMode.Multiplier);
+            sky.multiplier.Override(1.8f);
+
             var fog = profile.Add<Fog>(true);
-            fog.enabled.value = true;
-            fog.enabled.overrideState = true;
-            fog.maxFogDistance.value = 90f;
-            fog.maxFogDistance.overrideState = true;
-            fog.baseHeight.value = -2f;
-            fog.baseHeight.overrideState = true;
-            fog.maximumHeight.value = 18f;
-            fog.maximumHeight.overrideState = true;
-            fog.meanFreePath.value = 120f;
-            fog.meanFreePath.overrideState = true;
-            fog.color.value = new Color(0.52f, 0.58f, 0.66f);
-            fog.color.overrideState = true;
+            fog.enabled.Override(true);
+            fog.enableVolumetricFog.Override(true);
+            fog.maxFogDistance.Override(180f);
+            fog.baseHeight.Override(-4f);
+            fog.maximumHeight.Override(35f);
+            fog.meanFreePath.Override(85f);
+            fog.color.Override(new Color(0.07f, 0.10f, 0.18f));
+            fog.albedo.Override(new Color(0.18f, 0.24f, 0.36f));
 
-            // Fixed exposure keeps the scene readable.
+            // Balanced night exposure (fixes white blowout on ground & armor)
             var exposure = profile.Add<Exposure>(true);
-            exposure.mode.value = ExposureMode.Fixed;
-            exposure.mode.overrideState = true;
-            exposure.fixedExposure.value = 12.4f;
-            exposure.fixedExposure.overrideState = true;
+            exposure.mode.Override(ExposureMode.Fixed);
+            exposure.fixedExposure.Override(11.2f);
 
-            // Persist components as sub-assets, and retain the existing profile GUID.
+            var tonemap = profile.Add<Tonemapping>(true);
+            tonemap.mode.Override(TonemappingMode.ACES);
+
+            var bloom = profile.Add<Bloom>(true);
+            bloom.intensity.Override(0.28f);
+            bloom.threshold.Override(1.0f);
+
+            var ao = profile.Add<ScreenSpaceAmbientOcclusion>(true);
+            ao.intensity.Override(1.0f);
+
+            var colorAdj = profile.Add<ColorAdjustments>(true);
+            colorAdj.postExposure.Override(0.0f);
+            colorAdj.contrast.Override(14f);
+            colorAdj.saturation.Override(6f);
+
+            var vignette = profile.Add<Vignette>(true);
+            vignette.intensity.Override(0.28f);
+            vignette.smoothness.Override(0.45f);
+            vignette.color.Override(new Color(0.01f, 0.02f, 0.05f));
+
             const string profilePath = "Assets/Settings/GameplayVolumeProfile.asset";
             var existing = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
-            if (existing == null)
-                AssetDatabase.CreateAsset(profile, profilePath);
+            if (existing == null) AssetDatabase.CreateAsset(profile, profilePath);
             else
             {
-                // Preserve prior objects rather than invalidating external references.
                 existing.components.Clear();
                 existing.components.AddRange(profile.components);
                 profile.components.Clear();
@@ -399,21 +660,6 @@ namespace Game.EditorTools
             AssetDatabase.SaveAssets();
         }
 
-        private static Cubemap EnsureHdriAsCubemap(string path)
-        {
-            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-            if (importer != null && importer.textureShape != TextureImporterShape.TextureCube)
-            {
-                // Unity 6 auto-detects equirectangular sources for cube-shaped HDR imports.
-                importer.textureShape = TextureImporterShape.TextureCube;
-                importer.sRGBTexture = false;
-                importer.SaveAndReimport();
-            }
-            return AssetDatabase.LoadAssetAtPath<Cubemap>(path);
-        }
-
-        // ---------------------------------------------------------------- HUD
-
         private static void BuildHUD()
         {
             var canvasGo = new GameObject("HUD");
@@ -422,73 +668,63 @@ namespace Game.EditorTools
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.referenceResolution = new Vector2(1280, 720);
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            canvasGo.AddComponent<UnityEngine.UI.GraphicRaycaster>();
-
+            canvasGo.AddComponent<GraphicRaycaster>();
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
-            Image MakeBar(string name, Vector2 anchor, Vector2 size, Color color)
+            Image MakeSoulsBar(string name, Vector2 posFromTopLeft, Vector2 size, Color fillColor)
             {
-                var bg = new GameObject(name + "BG", typeof(RectTransform), typeof(Image));
-                bg.transform.SetParent(canvasGo.transform, false);
-                var bgImg = bg.GetComponent<Image>();
-                bgImg.color = new Color(0f, 0f, 0f, 0.55f);
-                var bgRect = bg.GetComponent<RectTransform>();
-                bgRect.anchorMin = anchor; bgRect.anchorMax = anchor;
-                bgRect.pivot = new Vector2(0.5f, 0.5f);
-                bgRect.anchoredPosition = new Vector2(0f, 0f);
-                bgRect.sizeDelta = size + new Vector2(8f, 8f);
+                var border = new GameObject(name + "Border", typeof(RectTransform), typeof(Image));
+                border.transform.SetParent(canvasGo.transform, false);
+                border.GetComponent<Image>().color = new Color(0.24f, 0.21f, 0.18f, 0.88f);
+                var bRect = border.GetComponent<RectTransform>();
+                bRect.anchorMin = new Vector2(0f, 1f); bRect.anchorMax = new Vector2(0f, 1f);
+                bRect.pivot = new Vector2(0f, 1f); bRect.anchoredPosition = posFromTopLeft; bRect.sizeDelta = size + new Vector2(4f, 4f);
+
+                var track = new GameObject(name + "Track", typeof(RectTransform), typeof(Image));
+                track.transform.SetParent(border.transform, false);
+                track.GetComponent<Image>().color = new Color(0.05f, 0.05f, 0.06f, 0.90f);
+                var tRect = track.GetComponent<RectTransform>();
+                tRect.anchorMin = Vector2.zero; tRect.anchorMax = Vector2.one;
+                tRect.offsetMin = new Vector2(2f, 2f); tRect.offsetMax = new Vector2(-2f, -2f);
 
                 var fill = new GameObject(name, typeof(RectTransform), typeof(Image));
-                fill.transform.SetParent(bg.transform, false);
+                fill.transform.SetParent(track.transform, false);
                 var img = fill.GetComponent<Image>();
-                img.color = color;
-                var rect = fill.GetComponent<RectTransform>();
-                rect.anchorMin = Vector2.zero; rect.anchorMax = Vector2.one;
-                rect.offsetMin = new Vector2(3f, 3f); rect.offsetMax = new Vector2(-3f, -3f);
-                img.type = Image.Type.Filled;
-                img.fillMethod = Image.FillMethod.Horizontal;
+                img.color = fillColor; img.type = Image.Type.Filled; img.fillMethod = Image.FillMethod.Horizontal;
+                var fRect = fill.GetComponent<RectTransform>();
+                fRect.anchorMin = Vector2.zero; fRect.anchorMax = Vector2.one; fRect.offsetMin = Vector2.zero; fRect.offsetMax = Vector2.zero;
                 return img;
             }
 
-            var healthFill = MakeBar("HealthFill", new Vector2(0.5f, 0.02f), new Vector2(360f, 18f), new Color(0.78f, 0.15f, 0.12f, 0.95f));
-            healthFill.transform.parent.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, 26f);
-            var staminaFill = MakeBar("StaminaFill", new Vector2(0.5f, 0.02f), new Vector2(300f, 12f), new Color(0.25f, 0.6f, 0.3f, 0.95f));
-            staminaFill.transform.parent.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, 8f);
+            var healthFill = MakeSoulsBar("HealthFill", new Vector2(28f, -26f), new Vector2(310f, 12f), new Color(0.72f, 0.12f, 0.11f, 0.96f));
+            var staminaFill = MakeSoulsBar("StaminaFill", new Vector2(28f, -46f), new Vector2(240f, 8f), new Color(0.22f, 0.56f, 0.28f, 0.96f));
 
-            // Death panel + hint text.
-            var deathGo = new GameObject("DeathPanel", typeof(RectTransform), typeof(CanvasGroup));
+            var deathGo = new GameObject("DeathPanel", typeof(RectTransform), typeof(CanvasGroup), typeof(Image));
             deathGo.transform.SetParent(canvasGo.transform, false);
-            var group = deathGo.GetComponent<CanvasGroup>();
-            group.alpha = 0f;
+            deathGo.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.65f);
+            var group = deathGo.GetComponent<CanvasGroup>(); group.alpha = 0f;
             var deathRect = deathGo.GetComponent<RectTransform>();
-            deathRect.anchorMin = Vector2.zero; deathRect.anchorMax = Vector2.one;
+            deathRect.anchorMin = new Vector2(0f, 0.38f); deathRect.anchorMax = new Vector2(1f, 0.62f);
+            deathRect.offsetMin = Vector2.zero; deathRect.offsetMax = Vector2.zero;
 
             var hintGo = new GameObject("HintText", typeof(RectTransform), typeof(Text));
             hintGo.transform.SetParent(deathGo.transform, false);
             var hint = hintGo.GetComponent<Text>();
-            hint.font = font;
-            hint.fontSize = 28;
-            hint.alignment = TextAnchor.MiddleCenter;
-            hint.color = new Color(0.9f, 0.85f, 0.8f);
-            hint.text = "You have fallen. Press R to rise again.";
+            hint.font = font; hint.fontSize = 30; hint.alignment = TextAnchor.MiddleCenter;
+            hint.color = new Color(0.84f, 0.18f, 0.14f); hint.text = "YOU HAVE FALLEN  ·  PRESS R TO RISE";
             var hintRect = hint.GetComponent<RectTransform>();
-            hintRect.anchorMin = new Vector2(0.5f, 0.35f); hintRect.anchorMax = new Vector2(0.5f, 0.35f);
-            hintRect.sizeDelta = new Vector2(600f, 60f);
+            hintRect.anchorMin = Vector2.zero; hintRect.anchorMax = Vector2.one; hintRect.offsetMin = Vector2.zero; hintRect.offsetMax = Vector2.zero;
 
             var controlsGo = new GameObject("ControlsText", typeof(RectTransform), typeof(Text));
             controlsGo.transform.SetParent(canvasGo.transform, false);
             var controls = controlsGo.GetComponent<Text>();
-            controls.font = font;
-            controls.fontSize = 13;
-            controls.alignment = TextAnchor.UpperLeft;
-            controls.color = new Color(1f, 1f, 1f, 0.55f);
-            controls.text = "WASD move · Shift sprint · Space dodge · LMB attack · Esc pause · R restart after death";
+            controls.font = font; controls.fontSize = 12; controls.alignment = TextAnchor.LowerRight;
+            controls.color = new Color(0.92f, 0.88f, 0.82f, 0.65f);
+            controls.text = "WASD Move · Shift Sprint · Space Roll · E Firebolt · Tab Weapons";
             var ctrlRect = controls.GetComponent<RectTransform>();
-            ctrlRect.anchorMin = new Vector2(0.02f, 0.97f); ctrlRect.anchorMax = new Vector2(0.02f, 0.97f);
-            ctrlRect.pivot = new Vector2(0f, 1f);
-            ctrlRect.sizeDelta = new Vector2(520f, 30f);
+            ctrlRect.anchorMin = new Vector2(1f, 0f); ctrlRect.anchorMax = new Vector2(1f, 0f);
+            ctrlRect.pivot = new Vector2(1f, 0f); ctrlRect.anchoredPosition = new Vector2(-24f, 16f); ctrlRect.sizeDelta = new Vector2(520f, 24f);
 
-            // Bind to HUD component.
             var hudGo = new GameObject("HUDComponent", typeof(Game.UI.HUD));
             var hud = hudGo.GetComponent<Game.UI.HUD>();
             SetPrivateObj(hud, "healthFill", healthFill);
@@ -500,125 +736,32 @@ namespace Game.EditorTools
             if (player != null) hud.BindPlayer(player);
         }
 
-        // ---------------------------------------------------------------- art lab
-
         private static void BuildArtLab(string path)
         {
-            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewScene(
-                UnityEditor.SceneManagement.NewSceneSetup.EmptyScene,
-                UnityEditor.SceneManagement.NewSceneMode.Single);
-
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            floor.name = "Ground";
-            floor.transform.localScale = new Vector3(4f, 1f, 4f);
-            var floorMat = LoadMat("MossyCobblestone");
-            if (floorMat != null) floor.GetComponent<MeshRenderer>().sharedMaterial = floorMat;
-
+            floor.name = "Ground"; floor.transform.localScale = new Vector3(4f, 1f, 4f);
             var sunGo = new GameObject("Sun");
-            var sun = sunGo.AddComponent<Light>();
-            sun.type = LightType.Directional;
-            sun.color = Color.white;
-            sun.intensity = 12000f;
-            sun.shadows = LightShadows.Soft;
+            var sun = sunGo.AddComponent<Light>(); sun.type = LightType.Directional; sun.intensity = 10000f;
             sunGo.transform.rotation = Quaternion.Euler(45f, 30f, 0f);
             SetupGlobalVolumeAndSky();
-
-            float x = 0f;
-            void Line(string label, string[] pieces)
-            {
-                foreach (string p in pieces)
-                {
-                    var go = InstantiateKayKit(p);
-                    if (go == null) continue;
-                    go.transform.position = new Vector3(x, 0f, 0f);
-                    x += 2.5f;
-                }
-            }
-
-            Line("env", new[] { "wall", "wall_broken", "wallSingle", "wallSingle_window", "pillar", "pillar_broken", "torchWall", "stairs" });
-            Line("props", new[] { "barrel", "crateDark", "potA", "banner", "weaponRack", "bookcaseFilled_broken", "chest_rare" });
-            Line("weapons", new[] { "sword_common", "sword_uncommon", "sword_rare" });
-
-            foreach (string name in new[] { "PlayerKnight", "EnemyGoblin" })
-            {
-                string sub = name == "PlayerKnight" ? "Player" : "Enemies";
-                var prefab = LoadPrefab($"{PrefabDir}/{sub}/{name}.prefab");
-                if (prefab != null)
-                {
-                    var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
-                    go.transform.position = new Vector3(x, 0f, 0f);
-                    x += 3f;
-                }
-            }
-
-            var camGo = new GameObject("MainCamera");
-            camGo.tag = "MainCamera";
-            var cam = camGo.AddComponent<Camera>();
-            camGo.AddComponent<AudioListener>();
-            camGo.transform.position = new Vector3(x * 0.5f, 3.5f, 9f);
-            camGo.transform.rotation = Quaternion.Euler(-15f, 0f, 0f);
-
-            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
-            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene, path);
-            Debug.Log($"[Scenes] Built {path}");
-        }
-
-        // ---------------------------------------------------------------- helpers
-
-        private static GameObject InstantiateKayKit(string piece)
-        {
-            string path = $"{KayKitModels}/{piece}.fbx";
-            if (!File.Exists(path))
-            {
-                Debug.LogWarning($"[Scenes] Missing KayKit piece: {piece}");
-                return null;
-            }
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
-            PrefabBuilder.FixRenderersPublic(go);
-            return go;
-        }
-
-
-        private static void ApplyStone(GameObject go, bool mossy = false)
-        {
-            string matName = mossy ? "MossyStoneWall" : "CastleBrickBroken";
-            var mat = AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/{matName}.mat");
-            if (mat == null) return;
-            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
-            {
-                var mats = r.sharedMaterials;
-                for (int i = 0; i < mats.Length; i++) mats[i] = mat;
-                r.sharedMaterials = mats;
-            }
+            EditorSceneManager.SaveScene(scene, path);
         }
 
         private static Material LoadMat(string name) => AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/{name}.mat");
-
         private static GameObject LoadPrefab(string path) => AssetDatabase.LoadAssetAtPath<GameObject>(path);
 
         private static void SetPrivate(Object target, string field, object value)
         {
             var so = new SerializedObject(target);
             var prop = so.FindProperty(field);
-            if (prop == null) { Debug.LogWarning($"[Scenes] Field '{field}' not found on {target.GetType().Name}."); return; }
+            if (prop == null) return;
             if (value is float f && prop.propertyType == SerializedPropertyType.Float) prop.floatValue = f;
             else if (value is int i && prop.propertyType == SerializedPropertyType.Integer) prop.intValue = i;
             else if (value is Object o && prop.propertyType == SerializedPropertyType.ObjectReference) prop.objectReferenceValue = o;
             so.ApplyModifiedProperties();
         }
 
-        private static void SetPrivateObj(Object target, string field, Object value)
-        {
-            SetPrivate(target, field, value);
-        }
-
-        private static void MarkGroundAndWallsStatic()
-        {
-            // The plane + courtyard pieces are already flagged static at creation.
-            // Re-flag to be safe after material assignment.
-            var ground = GameObject.Find("Ground");
-            if (ground != null) ground.isStatic = true;
-        }
+        private static void SetPrivateObj(Object target, string field, Object value) => SetPrivate(target, field, value);
     }
 }
