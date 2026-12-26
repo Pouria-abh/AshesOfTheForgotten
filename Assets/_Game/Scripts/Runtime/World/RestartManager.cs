@@ -23,6 +23,7 @@ namespace Game.World
 
         private void Awake()
         {
+            if (player == null) { enabled = false; return; }
             _health = player.GetComponent<Health>();
             _controller = player.GetComponent<PlayerController>();
             _combat = player.GetComponent<PlayerCombat>();
@@ -30,6 +31,7 @@ namespace Game.World
 
         private void Update()
         {
+            if (_health == null || Time.timeScale <= 0f) return;
             if (hint != null) hint.enabled = _health.IsDead;
 
             if (_health.IsDead && Keyboard.RPressedThisFrame())
@@ -41,8 +43,8 @@ namespace Game.World
         private void Respawn()
         {
             _health.ResetToFull();
-            _controller.ResetState();
-            _combat.ResetState();
+            if (_controller != null) _controller.ResetState();
+            if (_combat != null) _combat.ResetAfterRespawn();
 
             Transform t = spawnPoint != null ? spawnPoint : transform;
             var cc = player.GetComponent<CharacterController>();

@@ -8,45 +8,36 @@ using Game.Combat;
 
 namespace Game.EditorTools
 {
-    /// <summary>
-    /// Builds the player, enemy and torch prefabs from vendor FBX models + generated materials.
-    /// FBX embedded materials are Standard (Built-in) in HDRP projects — this builder clones them
-    /// into HDRP/Lit materials (copying base color) so nothing renders pink.
-    /// </summary>
     public static class PrefabBuilder
     {
-        private const string KnightFbx = "Assets/_Vendors/Quaternius_UltimateAnimatedCharacters/Knight_Male.fbx";
-        private const string GoblinFbx = "Assets/_Vendors/Quaternius_UltimateAnimatedCharacters/Goblin_Male.fbx";
-        private const string SwordFbx = "Assets/_Vendors/KayKit_DungeonPack/Models/sword_rare.fbx";
+        private const string FallbackKnightFbx = "Assets/_Vendors/Quaternius_UltimateAnimatedCharacters/Knight_Male.fbx";
+        private const string FallbackGoblinFbx = "Assets/_Vendors/Quaternius_UltimateAnimatedCharacters/Goblin_Male.fbx";
+        private const string FallbackSwordFbx = "Assets/_Vendors/KayKit_DungeonPack/Models/sword_rare.fbx";
         private const string TorchFbx = "Assets/_Vendors/KayKit_DungeonPack/Models/torchWall.fbx";
 
+        private const string CustomWeaponsDir = "Assets/_Game/Weapons";
         private const string PrefabDir = "Assets/_Game/Prefabs";
         private const string MatDir = "Assets/_Game/Materials";
 
         [MenuItem("Game/M1/4. Build Prefabs")]
         public static void Build()
         {
+            _matCache.Clear();
             Directory.CreateDirectory($"{PrefabDir}/Player");
             Directory.CreateDirectory($"{PrefabDir}/Enemies");
             Directory.CreateDirectory($"{PrefabDir}/Environment");
             Directory.CreateDirectory($"{PrefabDir}/VFX");
 
-            BuildPlayerPrefab();
+            GameObject arrowPrefab = BuildArrowPrefab();
+            BuildPlayerPrefab(arrowPrefab);
             BuildEnemyPrefab();
             BuildTorchPrefab();
 
             AssetDatabase.SaveAssets();
-            Debug.Log("[Prefabs] Prefabs built.");
+            Debug.Log("[Prefabs] Prefabs built with Mixamo Paladin + 3m Mixamo Demon.");
         }
 
-        // ---------------------------------------------------------------- helpers
-
-        /// <summary>
-        /// Replaces Built-in Standard materials with HDRP/Lit clones (keeps base color,
-        /// guesses smoothness/metal). Caches clones per embedded material name.
-        /// </summary>
         private static readonly Dictionary<string, Material> _matCache = new();
-
         public static void FixRenderersPublic(GameObject root) => FixRenderers(root);
 
         public static Material ConvertMaterial(Material embedded)
@@ -56,12 +47,43 @@ namespace Game.EditorTools
 
             var hdrp = new Material(Shader.Find("HDRP/Lit"));
             hdrp.name = embedded.name + "_HDRP";
-            hdrp.SetColor("_BaseColor", embedded.HasProperty("_Color") ? embedded.color : Color.white);
-            hdrp.SetFloat("_Smoothness", 0.35f);
-            hdrp.SetFloat("_Metallic", embedded.name.ToLower().Contains("metal") ? 0.85f : 0f);
+
+            Texture mainTex = embedded.HasProperty("_MainTex") ? embedded.GetTexture("_MainTex") : null;
+            if (mainTex == null && embedded.HasProperty("_BaseColorMap")) mainTex = embedded.GetTexture("_BaseColorMap");
+            if (mainTex != null) hdrp.SetTexture("_BaseColorMap", mainTex);
+
+            Texture bumpTex = embedded.HasProperty("_BumpMap") ? embedded.GetTexture("_BumpMap") : null;
+            if (bumpTex != null)
+            {
+                hdrp.SetTexture("_NormalMap", bumpTex);
+                hdrp.EnableKeyword("_NORMALMAP");
+            }
+
+            Color baseCol = embedded.HasProperty("_Color") ? embedded.color : Color.white;
+            string lower = embedded.name.ToLower();
+
+            if (mainTex == null && !lower.StartsWith("wep_"))
+                baseCol = Color.Lerp(baseCol, baseCol * 0.78f, 0.65f);
+            baseCol.a = 1f;
+            hdrp.SetColor("_BaseColor", baseCol);
+
+            float metal = 0f;
+            float smooth = 0.28f;
+
+            if (lower.Contains("brightsteel") || lower.Contains("edge")) { metal = 0.95f; smooth = 0.78f; }
+            else if (lower.Contains("metal") || lower.Contains("armor") || lower.Contains("steel") || lower.Contains("iron") || lower.Contains("paladin")) { metal = 0.75f; smooth = 0.58f; }
+            else if (lower.Contains("gold")) { metal = 0.88f; smooth = 0.62f; }
+            else if (lower.Contains("wood") || lower.Contains("brown") || lower.Contains("leather") || lower.Contains("grip")) { metal = 0f; smooth = 0.22f; }
+            else if (lower.Contains("cloth") || lower.Contains("pants") || lower.Contains("red") || lower.Contains("blue") || lower.Contains("purple") || lower.Contains("string")) { metal = 0f; smooth = 0.14f; }
+            else if (lower.Contains("stone")) { metal = 0f; smooth = 0.20f; }
+
+            hdrp.SetFloat("_Smoothness", smooth);
+            hdrp.SetFloat("_Metallic", metal);
 
             Directory.CreateDirectory($"{MatDir}/Generated");
-            AssetDatabase.CreateAsset(hdrp, $"{MatDir}/Generated/{Sanitize(embedded.name)}.mat");
+            string path = $"{MatDir}/Generated/{Sanitize(embedded.name)}.mat";
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(hdrp, path);
             _matCache[embedded.name] = hdrp;
             return hdrp;
         }
@@ -82,80 +104,99 @@ namespace Game.EditorTools
             }
         }
 
-        private static GameObject InstantiateModel(string fbxPath, Vector3 scale)
+        private static GameObject InstantiateModel(string fbxPath, Vector3 scale, bool unpack = false)
         {
             var model = (GameObject)AssetDatabase.LoadAssetAtPath(fbxPath, typeof(GameObject));
+            if (model == null) return null;
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            if (unpack && PrefabUtility.IsPartOfPrefabInstance(instance))
+                PrefabUtility.UnpackPrefabInstance(instance, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
             instance.transform.localScale = scale;
             FixRenderers(instance);
             return instance;
         }
 
-        private static AudioSource AddAudio(GameObject go, string clipPath, bool loop = false, bool playOnAwake = false)
+        private static GameObject BuildArrowPrefab()
         {
-            var source = go.AddComponent<AudioSource>();
-            var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(clipPath);
-            if (clip != null) source.clip = clip;
-            source.loop = loop;
-            source.playOnAwake = playOnAwake;
-            source.spatialBlend = 1f;
-            return source;
+            string arrowPath = $"{CustomWeaponsDir}/Weapon_Arrow.fbx";
+            var arrowRoot = new GameObject("ArrowProjectile");
+            if (File.Exists(arrowPath))
+            {
+                var meshObj = InstantiateModel(arrowPath, Vector3.one, unpack: true);
+                if (meshObj != null)
+                {
+                    meshObj.transform.SetParent(arrowRoot.transform, false);
+                    meshObj.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                }
+            }
+            else
+            {
+                var cyl = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                cyl.transform.SetParent(arrowRoot.transform, false);
+                cyl.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                cyl.transform.localScale = new Vector3(0.03f, 0.45f, 0.03f);
+                Object.DestroyImmediate(cyl.GetComponent<Collider>());
+            }
+
+            string outPath = $"{PrefabDir}/VFX/ArrowProjectile.prefab";
+            var saved = PrefabUtility.SaveAsPrefabAsset(arrowRoot, outPath);
+            Object.DestroyImmediate(arrowRoot);
+            return saved;
         }
 
-        // ---------------------------------------------------------------- player
-
-        private static void BuildPlayerPrefab()
+        private static void BuildPlayerPrefab(GameObject arrowPrefab)
         {
-            var knight = InstantiateModel(KnightFbx, Vector3.one);
+            string paladinPath = AnimatorControllerBuilder.FindPaladinModelPath();
+            bool usingMixamo = !string.IsNullOrEmpty(paladinPath);
+            string modelPath = usingMixamo ? paladinPath : FallbackKnightFbx;
 
-            // Measure and normalize height to 1.75 m.
+            var knight = InstantiateModel(modelPath, Vector3.one, unpack: true);
+
             var renderers = knight.GetComponentsInChildren<Renderer>(true);
-            Bounds bounds = renderers.Length > 0
-                ? renderers[0].bounds
-                : new Bounds(Vector3.zero, Vector3.one);
+            Bounds bounds = renderers.Length > 0 ? renderers[0].bounds : new Bounds(Vector3.zero, Vector3.one);
             foreach (var r in renderers) bounds.Encapsulate(r.bounds);
             float height = bounds.size.y;
             if (height > 0.01f)
-                knight.transform.localScale = Vector3.one * (1.75f / height);
+            {
+                float s = (usingMixamo ? 1.90f : 2.05f) / height;
+                knight.transform.localScale = usingMixamo ? Vector3.one * s : new Vector3(s * 0.84f, s, s * 0.84f);
+            }
 
-            // Animator + controller.
-            var animator = knight.AddComponent<Animator>();
+            var animator = knight.GetComponent<Animator>();
+            if (animator == null) animator = knight.AddComponent<Animator>();
+            animator.applyRootMotion = false;
             var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/_Game/Animations/PlayerController.controller");
             if (controller != null) animator.runtimeAnimatorController = controller;
 
-            // Weapon hand bone. Rig naming differs per pack — log candidates so it stays debuggable.
-            var handish = knight.GetComponentsInChildren<Transform>(true)
-                .Where(t => t.name.ToLower().Contains("hand") || t.name.ToLower().Contains("arm"))
-                .Select(t => t.name).Distinct().ToList();
-            Debug.Log("[Prefabs] Hand/arm bone candidates: [" + string.Join(", ", handish.Take(20)) + "]");
+            if (usingMixamo)
+            {
+                Avatar avatar = AssetDatabase.LoadAllAssetsAtPath(paladinPath).OfType<Avatar>().FirstOrDefault();
+                if (avatar != null) animator.avatar = avatar;
+            }
 
-            Transform hand = FindBone(knight.transform, "RightHand", "Hand_R", "Hand.R", "RHand", "RightWrist", "LowerArm.R", "LowerArm_R")
-                             ?? knight.GetComponentsInChildren<Transform>(true)
-                                 .FirstOrDefault(t => t.name.ToLower().Contains("hand")
-                                                      && (t.name.ToLower().EndsWith("r") || t.name.ToLower().EndsWith("r1")
-                                                          || t.name.ToLower().Contains("right")))
-                             ?? knight.GetComponentsInChildren<Transform>(true)
-                                 .FirstOrDefault(t => t.name.ToLower().Contains("hand"));
-            Debug.Log("[Prefabs] Weapon hand bone: " + (hand != null ? hand.name : "NONE — sword at root"));
+            Transform hand = FindBone(knight.transform,
+                "mixamorig:RightHand", "RightHand", "Hand_R", "Hand.R", "Fist.R", "Fist_R", "RHand", "RightWrist")
+                ?? knight.GetComponentsInChildren<Transform>(true)
+                    .FirstOrDefault(t => t.name.ToLower().Contains("hand")
+                                         && (t.name.ToLower().Contains("right") || t.name.ToLower().EndsWith("r")));
 
             var root = new GameObject("Player");
             var cc = root.AddComponent<CharacterController>();
-            cc.height = 1.8f;
+            cc.height = 1.90f;
             cc.radius = 0.35f;
-            cc.center = new Vector3(0f, 0.9f, 0f);
+            cc.center = new Vector3(0f, 0.95f, 0f);
             cc.slopeLimit = 45f;
-            cc.stepOffset = 0.4f;
+            cc.stepOffset = 0.45f;
 
             root.AddComponent<Health>();
             SetPrivate(root.GetComponent<Health>(), "maxHealth", 120f);
             root.AddComponent<Stamina>();
             root.AddComponent<Game.Player.GameInput>();
             root.AddComponent<Game.Player.PlayerController>();
-            root.AddComponent<Game.Player.PlayerCombat>();
+            var combat = root.AddComponent<Game.Player.PlayerCombat>();
             root.AddComponent<Game.Audio.FootstepAudio>();
             root.AddComponent<Game.World.PauseController>();
 
-            // Footstep audio source (2D-ish, low blend for armor steps).
             var steps = root.AddComponent<AudioSource>();
             steps.spatialBlend = 0.4f;
             var feet = root.GetComponent<Game.Audio.FootstepAudio>();
@@ -170,110 +211,184 @@ namespace Game.EditorTools
 
             knight.transform.SetParent(root.transform, false);
             knight.transform.localPosition = Vector3.zero;
-            knight.name = "KnightModel";
+            knight.name = usingMixamo ? "PaladinModel" : "KnightModel";
 
-            // Weapon: KayKit sword, rescaled, cursed material + trail.
+            var trailMat = new Material(Shader.Find("HDRP/Unlit"));
+            trailMat.name = "TrailEmber";
+            trailMat.SetColor("_UnlitColor", new Color(2.5f, 1.1f, 0.35f, 0.85f));
+            string trailPath = $"{MatDir}/Generated/TrailEmber.mat";
+            AssetDatabase.DeleteAsset(trailPath);
+            AssetDatabase.CreateAsset(trailMat, trailPath);
+
+            var swingClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/sword_attacks/sword.1.ogg");
+            var impactClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/sword_clashes/sword_clash.1.ogg");
+
             if (hand != null)
             {
-                var sword = InstantiateModel(SwordFbx, Vector3.one);
-                var swordRenderers = sword.GetComponentsInChildren<Renderer>(true);
-                Bounds swordBounds = swordRenderers[0].bounds;
-                foreach (var r in swordRenderers.Skip(1)) swordBounds.Encapsulate(r.bounds);
-                float scale = 1.15f / Mathf.Max(0.05f, swordBounds.size.magnitude);
-                sword.transform.localScale = Vector3.one * scale;
+                Vector3 handWorldScale = hand.lossyScale;
+                Vector3 invScale = new Vector3(
+                    1f / Mathf.Max(0.0001f, Mathf.Abs(handWorldScale.x)),
+                    1f / Mathf.Max(0.0001f, Mathf.Abs(handWorldScale.y)),
+                    1f / Mathf.Max(0.0001f, Mathf.Abs(handWorldScale.z)));
 
-                // Dark cursed blade material + subtle glow.
-                foreach (var r in swordRenderers)
-                {
-                    var mats = r.sharedMaterials;
-                    for (int i = 0; i < mats.Length; i++)
-                    {
-                        var cursed = new Material(Shader.Find("HDRP/Lit"));
-                        cursed.name = "CursedBladeGen";
-                        cursed.SetColor("_BaseColor", new Color(0.10f, 0.10f, 0.13f));
-                        cursed.SetFloat("_Smoothness", 0.6f);
-                        cursed.SetFloat("_Metallic", 0.85f);
-                        cursed.SetColor("_EmissiveColor", new Color(0.55f, 0.12f, 0.05f) * 1.5f);
-                        AssetDatabase.CreateAsset(cursed, $"{MatDir}/Generated/CursedBlade_{i}.mat");
-                        mats[i] = cursed;
-                    }
-                    r.sharedMaterials = mats;
-                }
+                var weaponMount = new GameObject("WeaponMount");
+                weaponMount.transform.SetParent(hand, false);
+                weaponMount.transform.localPosition = Vector3.zero;
+                weaponMount.transform.localRotation = Quaternion.identity;
+                weaponMount.transform.localScale = invScale;
 
-                // Trail along the blade.
-                var trail = sword.AddComponent<TrailRenderer>();
-                trail.time = 0.12f;
-                trail.minVertexDistance = 0.06f;
-                var grad = new Gradient();
-                grad.SetKeys(
-                    new[] { new GradientColorKey(new Color(1f, 0.75f, 0.45f), 0f), new GradientColorKey(new Color(0.6f, 0.1f, 0.05f), 1f) },
-                    new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0f, 1f) });
-                trail.colorGradient = grad;
-                trail.widthCurve = AnimationCurve.Constant(0f, 1f, 0.06f);
-                var trailMat = new Material(Shader.Find("HDRP/Unlit"));
-                trailMat.name = "TrailEmber";
-                trailMat.SetColor("_UnlitColor", new Color(1f, 0.6f, 0.3f, 0.6f));
-                AssetDatabase.CreateAsset(trailMat, $"{MatDir}/Generated/TrailEmber.mat");
-                trail.material = trailMat;
+                Vector3 meleeEuler = new Vector3(-90f, 0f, 0f);
 
-                sword.transform.SetParent(hand, false);
-                sword.transform.localPosition = Vector3.zero;
-                sword.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
-                sword.name = "Sword";
+                MeleeWeapon longsword = AttachMeleeWeapon(weaponMount.transform, $"{CustomWeaponsDir}/Weapon_Longsword.fbx", "Arsenal_Longsword",
+                    targetLengthMeters: 1.18f, 34f, 1.3f, new Vector3(0f, 0.65f, 0f), meleeEuler, trailMat, swingClip, impactClip);
 
-                // MeleeWeapon on the sword root + hit center at the blade mid/tip.
-                var melee = sword.AddComponent<Game.Combat.MeleeWeapon>();
-                var hitCenter = new GameObject("HitCenter");
-                hitCenter.transform.SetParent(sword.transform, false);
-                hitCenter.transform.localPosition = new Vector3(0f, 0.5f, 0f);
-                var tipAudio = hitCenter.AddComponent<AudioSource>();
-                tipAudio.spatialBlend = 1f;
-                var swingClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/sword_attacks/sword.1.ogg");
-                var impactClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/sword_clashes/sword_clash.1.ogg");
-                var swingSrc = sword.AddComponent<AudioSource>();
-                swingSrc.spatialBlend = 1f;
-                if (swingClip != null) swingSrc.clip = swingClip;
-                var impactSrc = tipAudio;
-                if (impactClip != null) impactSrc.clip = impactClip;
-                SetPrivate(melee, "swingAudio", swingSrc);
-                SetPrivate(melee, "impactAudio", impactSrc);
-                SetPrivate(melee, "hitCenter", hitCenter.transform);
-                SetPrivate(melee, "damage", 34f);
-                SetPrivate(melee, "hitRadius", 1.0f);
+                MeleeWeapon battleAxe = AttachMeleeWeapon(weaponMount.transform, $"{CustomWeaponsDir}/Weapon_BattleAxe.fbx", "Arsenal_BattleAxe",
+                    targetLengthMeters: 1.25f, 52f, 1.45f, new Vector3(0f, 0.85f, 0f), meleeEuler, trailMat, swingClip, impactClip);
+
+                MeleeWeapon warSpear = AttachMeleeWeapon(weaponMount.transform, $"{CustomWeaponsDir}/Weapon_WarSpear.fbx", "Arsenal_WarSpear",
+                    targetLengthMeters: 2.05f, 40f, 2.25f, new Vector3(0f, 1.65f, 0f), meleeEuler, trailMat, swingClip, impactClip);
+
+                GameObject bowObj = AttachBowWeapon(weaponMount.transform, $"{CustomWeaponsDir}/Weapon_RecurveBow.fbx", "Arsenal_RecurveBow", 1.35f, usingMixamo);
+
+                SetPrivate(combat, "fitLegacySword", false);
+                SetPrivate(combat, "weapon", longsword);
+                SetPrivate(combat, "arsenalLongsword", longsword);
+                SetPrivate(combat, "arsenalBattleAxe", battleAxe);
+                SetPrivate(combat, "arsenalWarSpear", warSpear);
+                SetPrivate(combat, "arsenalRecurveBow", bowObj);
+                SetPrivate(combat, "arrowVisualPrefab", arrowPrefab);
             }
 
             PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabDir}/Player/PlayerKnight.prefab");
             Object.DestroyImmediate(root);
-            Debug.Log("[Prefabs] PlayerKnight.prefab built.");
         }
 
-        // ---------------------------------------------------------------- enemy
+        private static MeleeWeapon AttachMeleeWeapon(
+            Transform mount, string fbxPath, string goName, float targetLengthMeters, float damage, float hitRadius,
+            Vector3 tipOffset, Vector3 localEuler, Material trailMat, AudioClip swingClip, AudioClip impactClip)
+        {
+            string actualPath = File.Exists(fbxPath) ? fbxPath : FallbackSwordFbx;
+            var wep = InstantiateModel(actualPath, Vector3.one, unpack: true);
+            if (wep == null) return null;
+
+            var rs = wep.GetComponentsInChildren<Renderer>(true);
+            if (rs.Length > 0)
+            {
+                Bounds b = rs[0].bounds;
+                foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
+                float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (maxDim > 0.0001f) wep.transform.localScale = Vector3.one * (targetLengthMeters / maxDim);
+            }
+
+            wep.name = goName;
+            wep.transform.SetParent(mount, false);
+            wep.transform.localPosition = Vector3.zero;
+            wep.transform.localRotation = Quaternion.Euler(localEuler);
+
+            var hitCenter = new GameObject("HitCenter");
+            hitCenter.transform.SetParent(wep.transform, false);
+            hitCenter.transform.localPosition = tipOffset;
+
+            var trail = hitCenter.AddComponent<TrailRenderer>();
+            trail.time = 0.14f;
+            trail.minVertexDistance = 0.05f;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(new Color(1f, 0.78f, 0.35f), 0f), new GradientColorKey(new Color(0.8f, 0.12f, 0.04f), 1f) },
+                new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0f, 1f) });
+            trail.colorGradient = grad;
+            trail.widthCurve = new AnimationCurve(new Keyframe(0f, 0.09f), new Keyframe(1f, 0f));
+            trail.material = trailMat;
+            trail.emitting = false;
+
+            var swingSrc = wep.AddComponent<AudioSource>();
+            swingSrc.spatialBlend = 1f;
+            swingSrc.playOnAwake = false;
+            if (swingClip != null) swingSrc.clip = swingClip;
+
+            var impactSrc = hitCenter.AddComponent<AudioSource>();
+            impactSrc.spatialBlend = 1f;
+            impactSrc.playOnAwake = false;
+            if (impactClip != null) impactSrc.clip = impactClip;
+
+            var melee = wep.AddComponent<MeleeWeapon>();
+            SetPrivate(melee, "swingAudio", swingSrc);
+            SetPrivate(melee, "impactAudio", impactSrc);
+            SetPrivate(melee, "hitCenter", hitCenter.transform);
+            SetPrivate(melee, "damage", damage);
+            SetPrivate(melee, "hitRadius", hitRadius);
+
+            return melee;
+        }
+
+        private static GameObject AttachBowWeapon(Transform mount, string fbxPath, string goName, float targetLengthMeters, bool usingMixamo)
+        {
+            GameObject bow = File.Exists(fbxPath) ? InstantiateModel(fbxPath, Vector3.one, unpack: true) : GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var rs = bow.GetComponentsInChildren<Renderer>(true);
+            if (rs.Length > 0)
+            {
+                Bounds b = rs[0].bounds;
+                foreach (var r in rs.Skip(1)) b.Encapsulate(r.bounds);
+                float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (maxDim > 0.0001f) bow.transform.localScale = Vector3.one * (targetLengthMeters / maxDim);
+            }
+
+            bow.name = goName;
+            bow.transform.SetParent(mount, false);
+            bow.transform.localPosition = new Vector3(0f, 0f, 0.06f);
+            bow.transform.localRotation = usingMixamo ? Quaternion.Euler(0f, 0f, 90f) : Quaternion.Euler(0f, 90f, 0f);
+            foreach (var col in bow.GetComponentsInChildren<Collider>()) Object.DestroyImmediate(col);
+            bow.SetActive(false);
+            return bow;
+        }
 
         private static void BuildEnemyPrefab()
         {
-            var goblin = InstantiateModel(GoblinFbx, Vector3.one);
+            string demonPath = AnimatorControllerBuilder.FindDemonModelPath();
+            bool usingMixamoDemon = !string.IsNullOrEmpty(demonPath);
+            string modelPath = usingMixamoDemon ? demonPath : FallbackGoblinFbx;
 
-            var renderers = goblin.GetComponentsInChildren<Renderer>(true);
+            var enemyModel = InstantiateModel(modelPath, Vector3.one, unpack: true);
+
+            // Towering 3.0m Demon silhouette (much larger than the 1.90m Paladin)
+            float targetHeight = usingMixamoDemon ? 3.0f : 1.85f;
+            var renderers = enemyModel.GetComponentsInChildren<Renderer>(true);
             Bounds bounds = renderers.Length > 0 ? renderers[0].bounds : new Bounds(Vector3.zero, Vector3.one);
             foreach (var r in renderers) bounds.Encapsulate(r.bounds);
             float height = bounds.size.y;
             if (height > 0.01f)
-                goblin.transform.localScale = Vector3.one * (1.45f / height);
+            {
+                float s = targetHeight / height;
+                enemyModel.transform.localScale = usingMixamoDemon ? Vector3.one * s : new Vector3(s * 0.88f, s, s * 0.88f);
+            }
 
-            var animator = goblin.AddComponent<Animator>();
+            var animator = enemyModel.GetComponent<Animator>();
+            if (animator == null) animator = enemyModel.AddComponent<Animator>();
+            animator.applyRootMotion = false;
             var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/_Game/Animations/EnemyController.controller");
             if (controller != null) animator.runtimeAnimatorController = controller;
 
+            if (usingMixamoDemon)
+            {
+                Avatar avatar = AssetDatabase.LoadAllAssetsAtPath(demonPath).OfType<Avatar>().FirstOrDefault();
+                if (avatar != null) animator.avatar = avatar;
+            }
+
             var root = new GameObject("EnemyGoblin");
             var agent = root.AddComponent<NavMeshAgent>();
-            agent.speed = 3.4f;
-            agent.acceleration = 10f;
-            agent.stoppingDistance = 1.6f;
-            agent.radius = 0.4f;
-            agent.height = 1.45f;
+            agent.speed = usingMixamoDemon ? 4.2f : 3.6f;
+            agent.acceleration = 12f;
+            agent.stoppingDistance = usingMixamoDemon ? 2.4f : 1.7f;
+            agent.radius = usingMixamoDemon ? 0.72f : 0.42f;
+            agent.height = targetHeight;
+
+            var col = root.AddComponent<CapsuleCollider>();
+            col.radius = usingMixamoDemon ? 0.78f : 0.45f;
+            col.height = targetHeight;
+            col.center = new Vector3(0f, targetHeight * 0.5f, 0f);
 
             var health = root.AddComponent<Health>();
-            SetPrivate(health, "maxHealth", 70f);
+            SetPrivate(health, "maxHealth", usingMixamoDemon ? 180f : 75f);
 
             root.AddComponent<Game.Enemies.EnemyController>();
             var cue = root.AddComponent<AudioSource>();
@@ -283,15 +398,12 @@ namespace Game.EditorTools
             cue.loop = false;
             cue.playOnAwake = false;
 
-            goblin.transform.SetParent(root.transform, false);
-            goblin.name = "GoblinModel";
+            enemyModel.transform.SetParent(root.transform, false);
+            enemyModel.name = usingMixamoDemon ? "DemonModel" : "GoblinModel";
 
             PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabDir}/Enemies/EnemyGoblin.prefab");
             Object.DestroyImmediate(root);
-            Debug.Log("[Prefabs] EnemyGoblin.prefab built.");
         }
-
-        // ---------------------------------------------------------------- torch
 
         private static void BuildTorchPrefab()
         {
@@ -307,51 +419,32 @@ namespace Game.EditorTools
 
             var lightGo = new GameObject("FlameLight");
             lightGo.transform.SetParent(root.transform, false);
-            lightGo.transform.localPosition = new Vector3(0f, 0.15f, 0f);
+            lightGo.transform.localPosition = new Vector3(0f, 0.35f, 0.25f);
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Point;
-            light.color = new Color(1f, 0.55f, 0.22f);
-            light.intensity = 260f;  // HDRP point light unit: candela
-            light.range = 9f;
+            light.color = new Color(1f, 0.48f, 0.14f);
+            light.intensity = 650f;
+            light.range = 12f;
             light.shadows = LightShadows.Soft;
 
-            root.AddComponent<Game.World.TorchFlicker>();
-            SetPrivate(root.GetComponent<Game.World.TorchFlicker>(), "torchLight", light);
-            SetPrivate(root.GetComponent<Game.World.TorchFlicker>(), "baseIntensity", 320f);
-
-            // Ember flame (small emissive quad is invisible-ish; a point light + flicker reads well enough).
-            var audio = root.AddComponent<AudioSource>();
-            audio.spatialBlend = 1f;
-            audio.loop = true;
-            var emberClip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/_Vendors/OGA_Sounds/ambience/wind_0.ogg");
-            if (emberClip != null) audio.clip = emberClip;
-            audio.volume = 0.25f;
+            var flicker = root.AddComponent<Game.World.TorchFlicker>();
+            SetPrivate(flicker, "torchLight", light);
+            SetPrivate(flicker, "baseIntensity", 650f);
 
             PrefabUtility.SaveAsPrefabAsset(root, $"{PrefabDir}/Environment/Torch.prefab");
             Object.DestroyImmediate(root);
-            Debug.Log("[Prefabs] Torch.prefab built.");
         }
-
-        // ---------------------------------------------------------------- utils
 
         public static Transform FindBone(Transform root, params string[] nameHints)
         {
             foreach (string hint in nameHints)
-            {
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                {
                     if (t.name.Replace(" ", "").Replace("_", "").Equals(hint.Replace(" ", "").Replace("_", ""), System.StringComparison.OrdinalIgnoreCase))
                         return t;
-                }
-            }
             foreach (string hint in nameHints)
-            {
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                {
                     if (t.name.ToLower().Contains(hint.ToLower()))
                         return t;
-                }
-            }
             return null;
         }
 
@@ -359,18 +452,14 @@ namespace Game.EditorTools
         {
             var so = new SerializedObject(target);
             var prop = so.FindProperty(field);
-            if (prop == null)
-            {
-                Debug.LogWarning($"[Prefabs] Serialized field '{field}' not found on {target.GetType().Name}.");
-                return;
-            }
+            if (prop == null) return;
             switch (value)
             {
+                case bool b when prop.propertyType == SerializedPropertyType.Boolean: prop.boolValue = b; break;
                 case float f when prop.propertyType == SerializedPropertyType.Float: prop.floatValue = f; break;
                 case int i when prop.propertyType == SerializedPropertyType.Integer: prop.intValue = i; break;
                 case Object o when prop.propertyType == SerializedPropertyType.ObjectReference: prop.objectReferenceValue = o; break;
                 case Object o when prop.propertyType == SerializedPropertyType.Generic && prop.type == "PPtr<$AudioClip>": prop.objectReferenceValue = o; break;
-                default: Debug.LogWarning($"[Prefabs] Unsupported field type for '{field}'."); break;
             }
             so.ApplyModifiedProperties();
         }
@@ -379,11 +468,7 @@ namespace Game.EditorTools
         {
             var so = new SerializedObject(target);
             var prop = so.FindProperty(field);
-            if (prop == null || !prop.isArray)
-            {
-                Debug.LogWarning($"[Prefabs] Array field '{field}' not found.");
-                return;
-            }
+            if (prop == null || !prop.isArray) return;
             prop.arraySize = clips.Length;
             for (int i = 0; i < clips.Length; i++) prop.GetArrayElementAtIndex(i).objectReferenceValue = clips[i];
             so.ApplyModifiedProperties();

@@ -9,6 +9,7 @@ namespace Game.Player
     /// Actions are defined in code so the project needs no generated .inputactions asset.
     /// Other components query this facade instead of talking to devices directly.
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     public sealed class GameInput : MonoBehaviour
     {
         public static GameInput Current { get; private set; }
@@ -19,10 +20,15 @@ namespace Game.Player
         private InputAction _lightAttack;
         private InputAction _pause;
         private InputAction _look;
+        private InputAction _zoom;
 
         /// <summary>Raw camera-relative movement vector (x = right, y = forward), clamped to 1.</summary>
         public Vector2 MoveVector { get; private set; }
         public bool SprintHeld { get; private set; }
+        public bool GuardHeld { get; private set; }
+        public bool HeavyPressed { get; private set; }
+        public bool LockPressed { get; private set; }
+        public int WeaponSlotPressed { get; private set; }
         public bool MouseLocked { get; private set; } = true;
 
         /// <summary>Raised once per dodge press.</summary>
@@ -64,6 +70,8 @@ namespace Game.Player
             _lightAttack.Enable();
             _pause.Enable();
             _look.Enable();
+            _zoom = new InputAction("Zoom", InputActionType.Value, "<Mouse>/scroll/y");
+            _zoom.Enable();
 
             _dodge.performed += OnDodgePerformed;
             _lightAttack.performed += OnLightAttackPerformed;
@@ -76,24 +84,29 @@ namespace Game.Player
             if (_lightAttack != null) _lightAttack.performed -= OnLightAttackPerformed;
             if (_pause != null) _pause.performed -= OnPausePerformed;
 
-            _move?.Disable();
-            _sprint?.Disable();
-            _dodge?.Disable();
-            _lightAttack?.Disable();
-            _pause?.Disable();
-            _look?.Disable();
+            _move?.Dispose();
+            _sprint?.Dispose();
+            _dodge?.Dispose();
+            _lightAttack?.Dispose();
+            _pause?.Dispose();
+            _look?.Dispose();
+            _zoom?.Dispose();
 
             if (Current == this) Current = null;
         }
 
         private void OnDodgePerformed(InputAction.CallbackContext ctx)
         {
-            if (ctx.ReadValueAsButton()) DodgePressed?.Invoke();
+            if (!MouseLocked || Time.timeScale <= 0f || !ctx.ReadValueAsButton()) return;
+            MoveVector = Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f);
+            var mouse = Mouse.current;
+            GuardHeld = mouse != null && mouse.rightButton.isPressed;
+            DodgePressed?.Invoke();
         }
 
         private void OnLightAttackPerformed(InputAction.CallbackContext ctx)
         {
-            if (ctx.ReadValueAsButton()) LightAttackPressed?.Invoke();
+            if (MouseLocked && Time.timeScale > 0f && ctx.ReadValueAsButton()) LightAttackPressed?.Invoke();
         }
 
         private void OnPausePerformed(InputAction.CallbackContext ctx)
@@ -103,8 +116,21 @@ namespace Game.Player
 
         private void Update()
         {
-            MoveVector = Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f);
-            SprintHeld = _sprint.IsPressed();
+            MoveVector = MouseLocked ? Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f) : Vector2.zero;
+            SprintHeld = MouseLocked && _sprint.IsPressed();
+            bool live = MouseLocked && Time.timeScale > 0f;
+            var keyboard = Keyboard.current;
+            var mouse = Mouse.current;
+            GuardHeld = live && mouse != null && mouse.rightButton.isPressed;
+            HeavyPressed = live && keyboard != null && keyboard.fKey.wasPressedThisFrame;
+            LockPressed = live && ((keyboard != null && keyboard.qKey.wasPressedThisFrame) || (mouse != null && mouse.middleButton.wasPressedThisFrame));
+            WeaponSlotPressed = 0;
+            if (live && keyboard != null)
+            {
+                if (keyboard.digit1Key.wasPressedThisFrame) WeaponSlotPressed = 1;
+                else if (keyboard.digit2Key.wasPressedThisFrame) WeaponSlotPressed = 2;
+                else if (keyboard.digit3Key.wasPressedThisFrame) WeaponSlotPressed = 3;
+            }
         }
 
         /// <summary>Mouse look delta this frame in pixels.</summary>
@@ -112,6 +138,11 @@ namespace Game.Player
         {
             Vector2 delta = _look.ReadValue<Vector2>();
             return MouseLocked ? delta : Vector2.zero;
+        }
+
+        public float ReadZoomDelta()
+        {
+            return MouseLocked && _zoom != null ? _zoom.ReadValue<float>() : 0f;
         }
 
         public void SetMouseLocked(bool locked)
